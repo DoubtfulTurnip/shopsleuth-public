@@ -675,9 +675,9 @@ for (const form of forms) {
     if (pricedModel === model || (pricedModel === null && model === field.dataset.initial)) return;
     pricedModel = model;
     for (const name of ["input_usd_per_million", "output_usd_per_million"]) {
-      if (!form.elements[name].disabled) form.elements[name].value = "";
+      if (form.elements[name] && !form.elements[name].disabled) form.elements[name].value = "";
     }
-    notice.textContent = "Model changed. Enter current direct-provider token prices before enabling.";
+    notice.textContent = form.dataset.provider === "ollama" ? "Local model selected. Save when ready." : "Model changed. Enter current direct-provider token prices before enabling.";
   }
   form.elements.model.addEventListener("change", clearStalePrices);
   picker.addEventListener("change", () => {
@@ -702,7 +702,7 @@ for (const form of forms) {
       picker.disabled = form.elements.model.disabled || result.models.length === 0;
       picker.dataset.locked = picker.disabled ? "1" : "0";
       notice.textContent = result.models.length
-        ? "Select a listed model or enter one manually. Check current pricing and JSON-mode compatibility before enabling."
+        ? (form.dataset.provider === "ollama" ? "Select a locally installed model." : "Select a listed model or enter one manually. Check current pricing and JSON-mode compatibility before enabling.")
         : "No candidate models returned. Enter a supported model manually.";
     } catch (error) { notice.textContent = error.message; }
     finally { button.disabled = button.dataset.locked === "1"; }

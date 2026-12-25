@@ -117,7 +117,7 @@ Direct HTTP retrieval is built in. The remaining providers are optional and **of
 | Page rendering | Firecrawl, self-hosted Browserless, Browserless Cloud | Optional fallback tiers for recognised public product pages when direct retrieval succeeds but product information is missing. |
 | Independent references | SearXNG or Brave Search | Local SearXNG takes precedence when configured; snippets remain unverified. |
 | Threat intelligence | Google Web Risk | Optional lookup; URLs containing query strings are excluded. |
-| Evidence explanation | OpenRouter or local Ollama | Choose one; reports work without either. |
+| Evidence explanation | OpenRouter, OpenAI, Groq or local Ollama | Choose one; reports work without an AI provider. |
 
 Configure integrations in **Admin settings** or via deployment environment variables. Read the [provider configuration guide](docs/providers.md) before enabling any of them. It covers exact origin allowlists, renderer isolation, connection tests (including a confirmed, budget-counted Browserless Cloud HTML test), Cloud rendering caps and AI cost limits.
 
@@ -153,6 +153,8 @@ Detailed guides:
 - [Users, OIDC client rotation and recovery](docs/admin-identity.md)
 - [Operational notifications](docs/notifications.md)
 - [Feedback and administrator reports](docs/feedback.md)
+- [Private history and rotating guest report links](docs/history-and-sharing.md)
+- [Direct OpenAI and Groq providers](docs/direct-ai.md)
 
 ## Privacy and security
 

@@ -315,13 +315,21 @@ def create_app(settings=None):
     def admin_direct_models():
         if not has_admin_access():
             abort(403)
-        from .sources import direct_model_catalog
+        from .sources import direct_model_catalog, ollama_model_catalog
         from .settings import saved_direct_ai_secret
         body = request.get_json(silent=True)
-        if not isinstance(body, dict) or set(body) != {"provider"} or body["provider"] not in ("openai", "groq"):
+        if not isinstance(body, dict) or set(body) != {"provider"} or body["provider"] not in ("openai", "groq", "ollama"):
             return jsonify(error="Choose a supported direct AI provider."), 400
         try:
             name = body["provider"]
+            if name == "ollama":
+                settings = read_settings(database, app.config["SHOPSLEUTH_SETTINGS_KEY"])
+                if not settings["editable"]:
+                    return jsonify(error="Settings unavailable."), 503
+                endpoint = settings["providers"]["ollama"]["endpoint"]
+                if not endpoint:
+                    return jsonify(error="Configure an approved local-only Ollama endpoint first."), 400
+                return jsonify(models=ollama_model_catalog(endpoint))
             key = saved_direct_ai_secret(database, app.config["SHOPSLEUTH_SETTINGS_KEY"], name)
             if not key:
                 return jsonify(error="Save the provider's global credential before loading models."), 400

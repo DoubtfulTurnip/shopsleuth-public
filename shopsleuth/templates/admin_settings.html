@@ -75,6 +75,11 @@
       <p>Uses the fixed deployment endpoint. Local search takes priority over Brave Search when active.</p>
       {% elif name == 'ollama' %}
       <label>Installed model <input name="model" type="text" maxlength="128" placeholder="model:tag"></label>
+      <button type="button" class="secondary" data-direct-models>Load models</button>
+      <label>Available models
+        <select data-direct-model-picker disabled><option value="">Load installed local models first</option></select>
+      </label>
+      <p data-direct-model-status role="status" aria-live="polite">Lists installed models only. No download or inference.</p>
       <p>Requires an approved local Ollama endpoint. Enabling Ollama switches off other AI providers without deleting their saved configuration.</p>
       {% else %}
       <label>Replace credential

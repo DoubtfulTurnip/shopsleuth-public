@@ -41,9 +41,9 @@ Google Web Risk Lookup excludes URLs with query strings. Threat results are part
 
 ## AI explanations
 
-OpenRouter and Ollama are mutually exclusive explanation providers; neither is needed for reports.
+OpenRouter, OpenAI, Groq and local Ollama are mutually exclusive explanation providers; none are required for reports. See [Direct AI providers](direct-ai.md) for OpenAI and Groq details.
 
-- **OpenRouter:** save a credential and model separately while disabled if needed. Select **Look up model prices** to populate current public token prices for the exact model without an API key or inference, then review and save the prices and a positive estimated cap of at most USD 0.02 per request. Enter zero only for a verified zero-priced model. Models with unavailable or unsupported pricing require manual review. Environment-owned fields remain locked. Configure independent provider-side spend limits, because estimates are not billing guarantees. No alternate paid AI provider is used after failure.
+- **OpenRouter:** save a credential and model separately while disabled if needed. Choose a model from the searchable dropdown (or enter its exact ID) to automatically populate current public token prices, with **Look up model prices** available for a manual refresh without an API key or inference, then review and save the prices and a positive estimated cap of at most USD 0.02 per request. Enter zero only for a verified zero-priced model. Models with unavailable or unsupported pricing require manual review. Environment-owned fields remain locked. Configure independent provider-side spend limits, because estimates are not billing guarantees. No alternate paid AI provider is used after failure.
 - **Ollama:** use a trusted locally deployed service with an installed model and cloud features disabled. Verify local-only operation before setting `SHOPSLEUTH_OLLAMA_LOCAL_ONLY=1` with an exact deployment-pinned or approved private endpoint. Restrict worker egress to that endpoint.
 
 ## Environment ownership and diagnostics

@@ -224,6 +224,17 @@ def _validated_explanation(content, evidence):
     return None
 
 
+def ollama_model_catalog(endpoint):
+    """List installed models from the exact locally approved server only."""
+    if not endpoint or endpoint != ollama.endpoint(endpoint):
+        return []
+    data = provider_json(endpoint + "/v1/models").get("data")
+    if not isinstance(data, list):
+        raise ValueError("Provider model catalog was unavailable.")
+    return sorted({row["id"] for row in data[:1000] if isinstance(row, dict)
+                   and ollama.valid_model(row.get("id"))})[:250]
+
+
 def direct_model_catalog(name, key):
     """Read official provider metadata only; no inference or pricing claims."""
     endpoints = {"openai": "https://api.openai.com/v1/models",

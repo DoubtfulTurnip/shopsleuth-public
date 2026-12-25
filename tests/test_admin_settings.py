@@ -136,6 +136,20 @@ class AdminSettingsTests(unittest.TestCase):
             self.assertEqual(result.status_code, 200)
             self.assertTrue(result.json["providers"]["openrouter"]["active"])
 
+    def test_ollama_catalog_requires_exact_approved_local_origin(self):
+        self.login(["users", "admins"])
+        fixture = {"data": [{"id": "qwen3:4b"}, {"id": "bad:cloud"}, {"id": "https://invalid.example"}]}
+        with patch.dict("os.environ", {}, clear=True), patch("shopsleuth.sources.provider_json", return_value=fixture) as query:
+            route = "/api/admin/direct-models"
+            result = self.client.post(route, json={"provider": "ollama"}, headers=self.csrf)
+            self.assertEqual(result.status_code, 400)
+            query.assert_not_called()
+            with patch.dict("os.environ", {"SHOPSLEUTH_OLLAMA_LOCAL_ONLY": "1", "SHOPSLEUTH_OLLAMA_URL": "http://10.1.2.3:11434"}):
+                result = self.client.post(route, json={"provider": "ollama"}, headers=self.csrf)
+                self.assertEqual(result.status_code, 200)
+                self.assertEqual(result.json["models"], ["qwen3:4b"])
+                query.assert_called_once_with("http://10.1.2.3:11434/v1/models")
+
     def test_openrouter_model_catalog_is_bounded_and_filters_ids(self):
         self.login(["users", "admins"])
         route = "/api/admin/openrouter-models"
