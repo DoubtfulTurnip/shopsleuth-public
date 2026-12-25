@@ -66,7 +66,7 @@
     <section class="admin-section" aria-labelledby="search-tools" data-admin-section="search-tools">
     <h2 id="search-tools" tabindex="-1">Search and analysis</h2>
     <div class="provider-grid">
-    {% for name, title in [('searxng', 'Local search (SearXNG)'), ('brave', 'Brave Search'), ('web_risk', 'Google Web Risk'), ('openrouter', 'OpenRouter'), ('openai', 'OpenAI (direct)'), ('groq', 'Groq (direct)'), ('ollama', 'Ollama (local)')] %}
+    {% for name, title in [('searxng', 'Local search (SearXNG)'), ('brave', 'Brave Search'), ('web_risk', 'Google Web Risk'), ('dns_context', 'Public DNS context'), ('rdap_context', 'Domain registration (RDAP)'), ('openrouter', 'OpenRouter'), ('openai', 'OpenAI (direct)'), ('groq', 'Groq (direct)'), ('ollama', 'Ollama (local)')] %}
     <details class="report provider-card" hidden>
       <summary><span>{{ title }}</span><span class="provider-state" aria-label="Provider status"></span></summary>
       <form method="post" action="{{ url_for('admin_settings') }}" autocomplete="off" class="integration-settings" data-provider="{{ name }}" hidden>
@@ -126,7 +126,7 @@
       <div class="app-limit-actions">
         <button type="submit">Save {{ title }}</button>
         <button type="button" class="danger" data-disable>Disable provider</button>
-        {% if name not in ('searxng', 'ollama') %}<button type="button" class="danger" data-remove>Remove credential and disable provider</button>{% endif %}
+        {% if name not in ('searxng', 'ollama', 'dns_context', 'rdap_context') %}<button type="button" class="danger" data-remove>Remove credential and disable provider</button>{% endif %}
       </div>
       <p class="provider-save-status" role="status" aria-live="polite"></p>
       </form>
@@ -192,7 +192,7 @@
       <div class="app-limit-actions">
         <button type="submit">Save {{ title }}</button>
         <button type="button" class="danger" data-disable>Disable provider</button>
-        {% if name not in ('searxng', 'ollama') %}<button type="button" class="danger" data-remove>Remove credential and disable provider</button>{% endif %}
+        {% if name not in ('searxng', 'ollama', 'dns_context', 'rdap_context') %}<button type="button" class="danger" data-remove>Remove credential and disable provider</button>{% endif %}
       </div>
       <p class="provider-save-status" role="status" aria-live="polite"></p>
       </form>

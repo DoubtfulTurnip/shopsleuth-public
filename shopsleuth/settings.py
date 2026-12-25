@@ -22,7 +22,8 @@ KEYS = {
     "browserless": "SHOPSLEUTH_BROWSERLESS_TOKEN",
     "browserless_cloud": "SHOPSLEUTH_BROWSERLESS_CLOUD_TOKEN",
 }
-PROVIDER_NAMES = ("searxng", "ollama", *KEYS)
+KEYLESS_CONTEXT = ("dns_context", "rdap_context")
+PROVIDER_NAMES = ("searxng", "ollama", *KEYS, *KEYLESS_CONTEXT)
 AI_PROVIDERS = {"ollama", "openrouter", "openai", "groq"}
 OPENROUTER_FIELDS = {
     "model": "OPENROUTER_MODEL",
@@ -214,6 +215,8 @@ def cloud_ai_missing(name, config, overrides=None):
 
 
 def ready(name, config, overrides=None):
+    if name in KEYLESS_CONTEXT:
+        return True
     if name == "searxng":
         return bool(endpoint_field(name, config)[0])
     if name == "ollama":
@@ -237,7 +240,7 @@ def view(revision, settings, editable=True):
     for name in PROVIDER_NAMES:
         config = settings.get(name, {})
         enabled = is_enabled(name, config)
-        configured = ready(name, config) if name in ("searxng", "ollama") or name in CLOUD_AI_FIELDS or name in renderers.LABELS else bool(secret_for(name, config))
+        configured = ready(name, config) if name in ("searxng", "ollama", *KEYLESS_CONTEXT) or name in CLOUD_AI_FIELDS or name in renderers.LABELS else bool(secret_for(name, config))
         record = {
             "enabled": editable and enabled,
             "configured": editable and configured,
@@ -247,7 +250,7 @@ def view(revision, settings, editable=True):
             "locked": provider_locks(name),
         }
         fields = {}
-        if name not in ("searxng", "ollama"):
+        if name in KEYS:
             secret = secret_for(name, config)
             record["credential_configured"] = editable and bool(secret)
             fields["secret"] = "env" if "secret" in record["locked"] else ("admin" if "secret" in config else "unset")
@@ -322,7 +325,7 @@ def saved_renderer_probe_secret(path, key, name, endpoint):
 def update_provider(name, prior, changes):
     if not isinstance(changes, dict):
         raise InvalidSettings("Provider settings must be an object.")
-    allowed = {"enabled"} if name == "searxng" else {"enabled", "secret", "clear_secret"}
+    allowed = {"enabled"} if name in ("searxng", *KEYLESS_CONTEXT) else {"enabled", "secret", "clear_secret"}
     if name == "ollama":
         allowed = {"enabled", "model"}
     if name in CLOUD_AI_FIELDS:
@@ -514,6 +517,9 @@ def worker_settings(path, key, owner=None):
         active["retailer_read_seconds"] = read_seconds
     if revision is None:
         return None, active
+    for name in KEYLESS_CONTEXT:
+        if is_enabled(name, settings.get(name, {})):
+            active[name] = True
     search = settings.get("searxng", {})
     endpoint = endpoint_field("searxng", search)[0]
     if endpoint and is_enabled("searxng", search):
