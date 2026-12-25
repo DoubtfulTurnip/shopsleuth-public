@@ -137,7 +137,18 @@ def endpoint_field(name, config):
 
 
 class InvalidSettings(ValueError):
-    pass
+    def __init__(self, message, field=None, fields=None, provider=None):
+        super().__init__(message)
+        self.fields = fields or ({field: message} if field else {})
+        self.provider = provider
+
+    def response(self):
+        result = {"error": str(self)}
+        if self.fields:
+            result["fields"] = self.fields
+        if self.provider:
+            result["provider"] = self.provider
+        return result
 
 
 class SettingsUnavailable(Exception):
@@ -329,34 +340,34 @@ def update_provider(name, prior, changes):
     for field in changes:
         owner = "secret" if field == "clear_secret" else field
         if owner in provider_locks(name):
-            raise InvalidSettings(f"{provider_locks(name)[owner]} is set by deployment. Remove it first and redeploy.")
+            raise InvalidSettings(f"{provider_locks(name)[owner]} is set by deployment. Remove it first and redeploy.", field=owner)
     candidate = dict(prior)
     for flag in ("enabled", "clear_secret"):
         if flag in changes and type(changes[flag]) is not bool:
-            raise InvalidSettings("Provider switches must be true or false.")
+            raise InvalidSettings("Provider switches must be true or false.", field="enabled" if flag == "enabled" else "secret")
     if "enabled" in changes:
         candidate["enabled"] = changes["enabled"]
     if changes.get("clear_secret"):
         if "secret" in changes:
-            raise InvalidSettings("Choose either replace or remove credential.")
+            raise InvalidSettings("Choose either replace or remove credential.", field="secret")
         candidate["secret"] = ""
         if "enabled" not in provider_locks(name):
             candidate["enabled"] = False
     if "secret" in changes:
         value = changes["secret"]
         if not isinstance(value, str) or not re.fullmatch(r"[!-~]{8,512}", value):
-            raise InvalidSettings("Enter a valid provider credential without whitespace.")
+            raise InvalidSettings("Enter a valid provider credential without whitespace (8–512 characters).", field="secret")
         candidate["secret"] = value
     for field, minimum, maximum in (("priority", 1, 99), ("monthly_limit", 1, 1000)):
         if field in changes:
             value = changes[field]
             if type(value) is not int or not minimum <= value <= maximum:
-                raise InvalidSettings(f"{field.replace('_', ' ').capitalize()} must be a whole number between {minimum} and {maximum}.")
+                raise InvalidSettings(f"{field.replace('_', ' ').capitalize()} must be a whole number between {minimum} and {maximum}.", field=field)
             candidate[field] = value
     if name == "firecrawl" and "api_version" in changes:
         value = changes["api_version"]
         if value not in ("v1", "v2"):
-            raise InvalidSettings("Select Firecrawl API v2 or legacy v1.")
+            raise InvalidSettings("Select Firecrawl API v2 or legacy v1.", field="api_version")
         candidate["api_version"] = value
     if "endpoint" in changes:
         value = changes["endpoint"]
@@ -367,46 +378,46 @@ def update_provider(name, prior, changes):
             # It remains unusable until separately approved and isolated.
             draft_allowed = name in ("firecrawl", "browserless") and not choices and bool(canonical)
             if value and (not isinstance(value, str) or (canonical if name in ("firecrawl", "browserless") else value) not in choices) and not draft_allowed:
-                raise InvalidSettings("Choose a deployment-approved private provider endpoint.")
+                raise InvalidSettings("Choose a deployment-approved private provider endpoint.", field="endpoint")
             if value == "":
                 candidate.pop("endpoint", None)
             elif isinstance(value, str):
                 candidate["endpoint"] = private_endpoints.normalise(name, value)
             else:
-                raise InvalidSettings("Choose a deployment-approved private provider endpoint.")
+                raise InvalidSettings("Choose a deployment-approved private provider endpoint.", field="endpoint")
         else:
             if not isinstance(value, str) or value not in renderers.CLOUD_ENDPOINTS:
-                raise InvalidSettings("Choose an approved Browserless Cloud region.")
+                raise InvalidSettings("Choose an approved Browserless Cloud region.", field="endpoint")
             candidate["endpoint"] = value
     if name == "ollama" and "model" in changes:
         if not ollama.valid_model(changes["model"]):
-            raise InvalidSettings("Enter the name of an installed local Ollama model, not a cloud model.")
+            raise InvalidSettings("Enter the name of an installed local Ollama model, not a cloud model.", field="model")
         candidate["model"] = changes["model"]
     for field in (CLOUD_AI_FIELDS[name].keys() & changes.keys()) if name in CLOUD_AI_FIELDS else ():
         value = changes[field]
         if not isinstance(value, str):
-            raise InvalidSettings("Model and pricing fields must be text.")
+            raise InvalidSettings("Model and pricing fields must be text.", field=field)
         if value:
             if field == "model":
                 if not valid_model_field(field, value, name):
                     message = "Enter a provider/model identifier." if name == "openrouter" else "Enter a valid model identifier for this provider."
-                    raise InvalidSettings(message)
+                    raise InvalidSettings(message, field=field)
             elif not PRICE.fullmatch(value):
-                raise InvalidSettings("Prices must be finite, non-negative decimal values.")
+                raise InvalidSettings("Enter a finite, non-negative decimal price (USD per million tokens).", field=field)
             elif field == "max_estimated_usd" and Decimal(value) > COST_LIMIT:
-                raise InvalidSettings("The estimated USD cap cannot exceed $0.02 per request.")
+                raise InvalidSettings("The estimated USD cap cannot exceed $0.02 per request.", field=field)
         candidate[field] = value
     if changes.get("enabled") is True and not ready(name, candidate):
         if name in CLOUD_AI_FIELDS:
             label = {"openrouter": "OpenRouter", "openai": "OpenAI", "groq": "Groq"}[name]
             raise InvalidSettings(label + " needs: " + ", ".join(cloud_ai_missing(name, candidate)) + ". Save configuration only to keep your draft while it is off.")
         if name == "ollama":
-            raise InvalidSettings("Configure a fixed private Ollama endpoint in deployment and enter an installed model.")
+            raise InvalidSettings("Configure a fixed private Ollama endpoint in deployment and enter an installed model.", field="model" if not ollama_model(candidate)[0] else "endpoint")
         if name == "searxng":
-            raise InvalidSettings("Configure the local search endpoint at deployment before enabling it.")
+            raise InvalidSettings("Configure the local search endpoint at deployment before enabling it.", field="endpoint")
         if name in ("firecrawl", "browserless"):
-            raise InvalidSettings("Configure a fixed, network-isolated rendering service at deployment before enabling it.")
-        raise InvalidSettings("Configure a credential and any required pricing before enabling a provider.")
+            raise InvalidSettings("Configure a fixed, network-isolated rendering service at deployment before enabling it.", field="endpoint")
+        raise InvalidSettings("Configure a credential and any required pricing before enabling a provider.", field="secret")
     return candidate
 
 
@@ -431,19 +442,19 @@ def save_settings(path, key, document):
             for field, value in updates.items():
                 env = policy.envelope(field)
                 if env in os.environ:
-                    raise InvalidSettings(f"{env} is set by deployment. Remove it first and redeploy.")
+                    raise InvalidSettings(f"{env} is set by deployment. Remove it first and redeploy.", field=field)
                 if value is None:
                     candidate.pop(field, None)
                 elif field == policy.LOGIN_FIELD:
                     if not policy.valid_login_label(value):
-                        raise InvalidSettings("Use a plain text login label of 1 to 48 characters.")
+                        raise InvalidSettings("Use a plain text login label of 1 to 48 characters.", field=field)
                     candidate[field] = value.strip()
                 elif policy.valid(field, value):
                     candidate[field] = value
                 else:
                     _, _, minimum, maximum = policy.FIELDS[field]
                     label = field.replace("_", " ").capitalize()
-                    raise InvalidSettings(f"{label} must be a whole number from {minimum} to {maximum}.")
+                    raise InvalidSettings(f"{label} must be a whole number from {minimum} to {maximum}.", field=field)
             settings["app"] = candidate
         else:
             selected = [name for name in AI_PROVIDERS & updates.keys()
@@ -451,7 +462,11 @@ def save_settings(path, key, document):
             if len(selected) > 1:
                 raise InvalidSettings("Enable only one AI explanation provider at a time.")
             for name, changes in updates.items():
-                settings[name] = update_provider(name, settings.get(name, {}), changes)
+                try:
+                    settings[name] = update_provider(name, settings.get(name, {}), changes)
+                except InvalidSettings as error:
+                    error.provider = name
+                    raise
             if selected:
                 for name in AI_PROVIDERS - set(selected):
                     cfg = settings.get(name, {})

@@ -177,7 +177,7 @@ def create_app(settings=None):
                 return jsonify(profile.read_profile(database, key, owner, secret))
             return jsonify(profile.save_profile(database, key, owner, secret, request.get_json(silent=True)))
         except InvalidSettings as error:
-            return jsonify(error=str(error)), 400
+            return jsonify(error.response()), 400
         except RevisionConflict:
             return jsonify(error="Profile changed. Reload before saving again."), 409
         except (SettingsUnavailable, sqlite3.Error):
@@ -362,7 +362,7 @@ def create_app(settings=None):
         try:
             return jsonify(save_settings(database, key, request.get_json(silent=True)))
         except InvalidSettings as error:
-            return jsonify(error=str(error)), 400
+            return jsonify(error.response()), 400
         except RevisionConflict:
             return jsonify(error="Settings changed. Reload before saving again."), 409
         except SettingsUnavailable:

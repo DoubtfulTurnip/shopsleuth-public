@@ -11,7 +11,12 @@ async function api(path, body, confirmed = false) {
     headers: {"Content-Type": "application/json", "X-CSRF-Token": csrf, ...(confirmed ? {"X-Confirm-Destructive":"yes"} : {})}, body: JSON.stringify(body)});
   const data = await response.json().catch(() => ({}));
   if ([401, 403].includes(response.status)) throw new Error("Sign in again with administrator access.");
-  if (!response.ok) throw new Error(data.error || "This action could not be completed.");
+  if (!response.ok) {
+    const error = new Error(data.error || "This action could not be completed.");
+    error.fields = data.fields || {};
+    error.status = response.status;
+    throw error;
+  }
   return data;
 }
 
@@ -84,9 +89,15 @@ function mutate(action, extra, message, confirmed = false) {
   if (locked) return;
   busy = true;
   status.textContent = "Saving…";
+  const form = action === "stage" ? get("oidc-form") : action.startsWith("protocol_") ? get("oidc-protocol-form") : get("identity-groups");
+  fieldFeedback.clearForm(form);
   api(base, {revision: settings.revision, action, ...extra}, confirmed)
-    .then(data => {show(data); status.textContent = message;})
-    .catch(error => {status.textContent = error.message;})
+    .then(data => {show(data); status.textContent = message; if (action === "stage") get("oidc-secret").value = "";})
+    .catch(error => {
+      status.textContent = error.message;
+      fieldFeedback.show(form,error.fields);
+      if (action === "stage" && error.status !== 400) get("oidc-secret").value = "";
+    })
     .finally(() => {busy = false;});
 }
 get("oidc-form").addEventListener("submit", async event => {
@@ -95,7 +106,6 @@ get("oidc-form").addEventListener("submit", async event => {
   const field = get("oidc-secret");
   mutate("stage", {client_id: get("oidc-client-id").value.trim(), client_secret: field.value},
     "Draft saved. Live sign-in is unchanged; verify it with Authentik.", true);
-  field.value = "";
 });
 get("oidc-discard").addEventListener("click", async () => {
   if (await confirmAction("Discard OIDC draft?", "The stored draft credentials and verification will be removed. Current sign-in is unchanged.", "Discard draft")) mutate("discard", {}, "Draft discarded.", true);

@@ -86,7 +86,7 @@ def register(app, path, has_admin_access):
                 identity.update(path, app.config, request.get_json(silent=True), session["owner"])
             return jsonify(identity.view(path, app.config, session["owner"]))
         except InvalidSettings as err:
-            return jsonify(error=str(err)), 400
+            return jsonify(err.response()), 400
         except RevisionConflict:
             return jsonify(error="Identity settings changed. Reload and try again."), 409
         except (SettingsUnavailable, sqlite3.Error):
@@ -125,7 +125,7 @@ def register(app, path, has_admin_access):
                 app.config["APP_URL"] + "/oauth/callback", state=state, prompt="login")
             return jsonify(url=response.headers["Location"])
         except InvalidSettings as error:
-            return jsonify(error=str(error)), 400
+            return jsonify(error.response()), 400
         except Exception:
             session.pop("oidc_trial", None)
             app.logger.warning("OIDC draft verification unavailable")

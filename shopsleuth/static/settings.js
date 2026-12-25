@@ -208,7 +208,13 @@ async function settingsRequest(options) {
     throw new Error("Admin access is unavailable or expired. Sign out and back in.");
   }
   const body = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(body.error || "The settings request failed.");
+  if (!response.ok) {
+    const error = new Error(body.error || "The settings request failed.");
+    error.fields = body.fields || {};
+    error.provider = body.provider;
+    error.status = response.status;
+    throw error;
+  }
   return body;
 }
 
@@ -235,6 +241,7 @@ function fetchForms() {
 for (const form of forms) {
   form.addEventListener("submit", async event => {
     event.preventDefault();
+    fieldFeedback.clearForm(form);
     const enabled = form.elements.enabled;
     const changes = collectProviderChanges(form);
     if (!Object.keys(changes).length) {
@@ -244,13 +251,17 @@ for (const form of forms) {
     }
     if (["openrouter", "openai", "groq"].includes(form.dataset.provider) && changes.enabled === true) {
       const f = form.elements;
-      const missing = [];
-      if (!f.secret.value && f.secret.dataset.configured !== "true") missing.push("API credential");
+      const missing = [], invalid = {};
+      if (!f.secret.value && f.secret.dataset.configured !== "true") {missing.push("API credential"); invalid.secret = "Save a valid API credential before enabling.";}
       for (const [field, label] of [["model", "model identifier"], ["input_usd_per_million", "input price"], ["output_usd_per_million", "output price"], ["max_estimated_usd", "positive cost cap"]]) {
-        if (!f[field].value.trim() || (field === "max_estimated_usd" && !(Number(f[field].value) > 0))) missing.push(label);
+        if (!f[field].value.trim() || (field === "max_estimated_usd" && !(Number(f[field].value) > 0 && Number(f[field].value) <= .02))) {
+          missing.push(label);
+          invalid[field] = field === "max_estimated_usd" ? "Enter a positive cap of at most $0.02." : "Enter the required " + label + ".";
+        }
       }
       if (missing.length) {
         form.querySelector(".provider-save-status").textContent = "Required before enabling: " + missing.join(", ") + ". Use Save configuration only to keep your draft.";
+        fieldFeedback.show(form, invalid);
         return;
       }
     }
@@ -268,9 +279,11 @@ for (const form of forms) {
     await saveProvider(form, changes, disabling || switchesAI || replacesCredential || clearsEndpoint);
   });
   form.querySelector("[data-save-openrouter-draft]")?.addEventListener("click", async () => {
+    fieldFeedback.clearForm(form);
     const changes = collectProviderChanges(form);
     delete changes.enabled;
     const localStatus = form.querySelector(".provider-save-status");
+    if (!form.reportValidity()) { localStatus.textContent = "Correct the highlighted settings, then save again."; return; }
     if (!Object.keys(changes).length) { localStatus.textContent = "No configuration changes to save."; return; }
     const replacing = Boolean(changes.secret && form.elements.secret.dataset.configured === "true");
     if (replacing && !await confirmAction("Replace credential?", "The saved configuration will be overwritten.", "Confirm change")) return;
@@ -409,7 +422,16 @@ document.querySelector("#save-all-fetch-settings").addEventListener("click", asy
     status.textContent = "Fetch tier settings saved.";
   } catch (error) {
     status.textContent = error.message + " No changes were saved. Check each provider; use Save URL only for a draft.";
-    for (const form of selected) if (form.elements.secret) form.elements.secret.value = "";
+    for (const form of selected) {
+      if (form.elements.secret && error.status !== 400) form.elements.secret.value = "";
+      restoreForm(form);
+    }
+    const failed = selected.find(form => form.dataset.provider === error.provider);
+    if (failed) {
+      failed.closest("details").open = true;
+      failed.querySelector(".provider-save-status").textContent = error.message;
+      fieldFeedback.show(failed, error.fields);
+    }
   } finally {
     for (const form of selected) restoreForm(form);
     button.disabled = false;
@@ -420,6 +442,8 @@ async function saveProvider(form, changes, confirmed = false) {
   if (providerSaving) return;
   providerSaving = true;
   const localStatus = form.querySelector(".provider-save-status");
+  let validationError = null;
+  fieldFeedback.clearForm(form);
   for (const control of form.elements) control.disabled = true;
   localStatus.textContent = statusText.textContent = "Saving settings.";
   try {
@@ -432,10 +456,12 @@ async function saveProvider(form, changes, confirmed = false) {
     show(settings);
     localStatus.textContent = statusText.textContent = "Settings saved.";
   } catch (error) {
-    localStatus.textContent = statusText.textContent = error.message + (changes.secret ? " Re-enter the credential before retrying." : " Your unsaved inputs remain here.");
+    validationError = error.status === 400 ? error : null;
+    localStatus.textContent = statusText.textContent = error.message + (validationError ? " No changes were saved; correct the highlighted settings." : " Your non-secret unsaved inputs remain here.");
   } finally {
-    if (form.elements.secret) form.elements.secret.value = "";
+    if (form.elements.secret && !validationError) form.elements.secret.value = "";
     restoreForm(form);
+    if (validationError) fieldFeedback.show(form, validationError.fields);
     providerSaving = false;
   }
 }
@@ -446,6 +472,8 @@ async function saveAppLimits(changes, form = appForm, status = appStatus, messag
     status.textContent = "No settings changed.";
     return;
   }
+  let validationError = null;
+  fieldFeedback.clearForm(form);
   for (const control of form.elements) control.disabled = true;
   status.textContent = "Saving settings.";
   try {
@@ -458,8 +486,10 @@ async function saveAppLimits(changes, form = appForm, status = appStatus, messag
     status.textContent = message;
   } catch (error) {
     status.textContent = error.message;
+    validationError = error;
   } finally {
     if (revision !== null) restoreForm(form);
+    if (validationError) fieldFeedback.show(form, validationError.fields);
   }
 }
 

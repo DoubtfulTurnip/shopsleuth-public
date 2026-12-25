@@ -190,21 +190,27 @@ def save(path, key, document):
             target = "secret" if field == "clear_secret" else field
             owner = env_key(channel, target)
             if owner in os.environ:
-                raise InvalidSettings(f"{owner} is set by deployment. Remove it first and redeploy.")
+                raise InvalidSettings(f"{owner} is set by deployment. Remove it first and redeploy.", field=target, provider=channel)
             if field == "clear_secret":
                 if type(value) is not bool or (value and "secret" in changes):
-                    raise InvalidSettings("Choose either replace or remove credential.")
+                    raise InvalidSettings("Choose either replace or remove credential.", field="secret", provider=channel)
                 if value:
                     candidate["secret"] = ""
                 continue
             if not valid(channel, field, value):
-                raise InvalidSettings(f"Invalid {field.replace('_', ' ')}.")
+                raise InvalidSettings(f"Invalid {field.replace('_', ' ')}.", field=field, provider=channel)
             if field == "endpoint" and value and origins(channel) and value not in origins(channel):
-                raise InvalidSettings("Choose a deployment-approved destination.")
+                raise InvalidSettings("Choose a deployment-approved destination.", field="endpoint", provider=channel)
             candidate[field] = value
         effective = resolved(channel, candidate)
         if effective["enabled"] and not ready(channel, effective):
-            raise InvalidSettings("Configure all required fields before enabling this channel.")
+            required = ["endpoint"]
+            if channel == "smtp":
+                required += ["sender", "recipient"] + (["secret"] if effective["username"] else [])
+            else:
+                required += ["secret"]
+            raise InvalidSettings("Configure all required fields before enabling this channel.",
+                                  fields={f: "Required before enabling alerts." for f in required if not effective[f]}, provider=channel)
         saved[channel] = candidate
         ciphertext = box.encrypt(json.dumps(saved, separators=(",", ":")).encode())
         db.execute("INSERT INTO notification_settings VALUES (1, ?, ?) ON CONFLICT(id) "

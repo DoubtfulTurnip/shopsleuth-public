@@ -94,6 +94,22 @@ class AdminSettingsTests(unittest.TestCase):
         self.assertEqual(self.save(1, {"brave": {"enabled": False, "clear_secret": True}}).status_code, 200)
         self.assertFalse(self.read().json["providers"]["brave"]["credential_configured"])
 
+    def test_invalid_field_feedback_identifies_provider_and_preserves_atomic_draft(self):
+        self.login(["users", "admins"])
+        result = self.save(0, {"openrouter": {"secret": FIXTURE_TOKEN, "input_usd_per_million": "wrong"}})
+        self.assertEqual(result.status_code, 400)
+        self.assertEqual(result.json["provider"], "openrouter")
+        self.assertIn("input_usd_per_million", result.json["fields"])
+        self.assertNotIn(FIXTURE_TOKEN.encode(), result.data)
+        self.assertEqual(self.read().json["revision"], 0)
+        self.assertFalse(self.read().json["providers"]["openrouter"]["credential_configured"])
+        result = self.save(0, {"browserless_cloud": {"monthly_limit": 0}})
+        self.assertEqual(result.json["provider"], "browserless_cloud")
+        self.assertIn("monthly_limit", result.json["fields"])
+        result = self.client.post("/api/admin/settings", json={"revision":0,"app":{"max_active_jobs":0}}, headers=self.csrf)
+        self.assertEqual(result.status_code, 400)
+        self.assertIn("max_active_jobs", result.json["fields"])
+
     def test_unknown_keys_bad_types_and_unbounded_budget_rejected(self):
         self.login(["users", "admins"])
         self.assertEqual(self.save(0, {"oidc": {"issuer": "https://invalid.example"}}).status_code, 400)

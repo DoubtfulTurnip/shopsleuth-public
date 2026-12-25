@@ -13,6 +13,7 @@
   <script src="{{ url_for('static', filename='admin-nav.js') }}" defer></script>
   <script src="{{ url_for('static', filename='confirm.js') }}" defer></script>
   <script src="{{ url_for('static', filename='field-source.js') }}" defer></script>
+  <script src="{{ url_for('static', filename='form-validation.js') }}" defer></script>
   <script src="{{ url_for('static', filename='settings.js') }}" defer></script>
 </head>
 <body>
@@ -83,7 +84,7 @@
       <p>Requires an approved local Ollama endpoint. Enabling Ollama switches off other AI providers without deleting their saved configuration.</p>
       {% else %}
       <label>Replace credential
-        <input name="secret" type="password" maxlength="512" autocomplete="new-password" spellcheck="false">
+        <input name="secret" type="password" minlength="8" maxlength="512" pattern="[!-~]{8,512}" autocomplete="new-password" spellcheck="false">
       </label>
       <p>Leave blank to keep the existing credential. It is never displayed.</p>
 
@@ -98,9 +99,9 @@
       <p class="field-help" id="openrouter-model-list-status" role="status">Type at least three characters to filter the model list, or enter an exact ID.</p>
       <div class="app-limit-actions"><button type="button" class="secondary" data-openrouter-prices>Look up model prices</button></div>
       <p data-openrouter-prices-status role="status">Select or enter a model to automatically populate its public prices. Refresh prices manually if needed. No API key or AI request is used.</p>
-      <label>Input price (USD per million tokens) <input name="input_usd_per_million" type="text" inputmode="decimal" maxlength="13"></label>
-      <label>Output price (USD per million tokens) <input name="output_usd_per_million" type="text" inputmode="decimal" maxlength="13"></label>
-      <label>Maximum estimated cost per request (USD, up to 0.02) <input name="max_estimated_usd" type="text" inputmode="decimal" maxlength="13"></label>
+      <label>Input price (USD per million tokens) <input name="input_usd_per_million" type="text" inputmode="decimal" pattern="[0-9]{1,4}([.][0-9]{1,8})?" maxlength="13"></label>
+      <label>Output price (USD per million tokens) <input name="output_usd_per_million" type="text" inputmode="decimal" pattern="[0-9]{1,4}([.][0-9]{1,8})?" maxlength="13"></label>
+      <label>Maximum estimated cost per request (USD, up to 0.02) <input name="max_estimated_usd" type="text" inputmode="decimal" pattern="[0-9]{1,4}([.][0-9]{1,8})?" maxlength="13"></label>
       <p>Enter both prices (0 for a verified free model) and a positive cap up to 0.02. Save configuration only if you want to store your key before enabling. The estimate is not a provider spending limit; enabling OpenRouter switches off other AI providers.</p>
       <div class="app-limit-actions"><button type="button" class="secondary" data-save-openrouter-draft>Save configuration only</button></div>
       {% elif name in ('openai', 'groq') %}
@@ -113,9 +114,9 @@
       </label>
       <p data-direct-model-status role="status" aria-live="polite">Uses the saved global credential, not your personal key. Lists candidate models only; you can enter a model manually.</p>
 
-      <label>Input price (USD per million tokens) <input name="input_usd_per_million" type="text" inputmode="decimal" maxlength="13"></label>
-      <label>Output price (USD per million tokens) <input name="output_usd_per_million" type="text" inputmode="decimal" maxlength="13"></label>
-      <label>Maximum estimated cost per request (USD, up to 0.02) <input name="max_estimated_usd" type="text" inputmode="decimal" maxlength="13"></label>
+      <label>Input price (USD per million tokens) <input name="input_usd_per_million" type="text" inputmode="decimal" pattern="[0-9]{1,4}([.][0-9]{1,8})?" maxlength="13"></label>
+      <label>Output price (USD per million tokens) <input name="output_usd_per_million" type="text" inputmode="decimal" pattern="[0-9]{1,4}([.][0-9]{1,8})?" maxlength="13"></label>
+      <label>Maximum estimated cost per request (USD, up to 0.02) <input name="max_estimated_usd" type="text" inputmode="decimal" pattern="[0-9]{1,4}([.][0-9]{1,8})?" maxlength="13"></label>
       <p>The estimate uses the prices you enter; it is not a provider spending limit. Enabling this provider switches off other AI providers.
         {% if name == 'openai' %}Check <a href="https://openai.com/api/pricing/" target="_blank" rel="noopener noreferrer">OpenAI pricing</a> and enter the current rates for your model.
         {% elif name == 'groq' %}Check <a href="https://groq.com/pricing/" target="_blank" rel="noopener noreferrer">Groq pricing</a> and enter the current rates for your model.{% endif %}
@@ -180,7 +181,7 @@
       {% endif %}
       {% endif %}
       <label>{% if name == 'firecrawl' %}Replace API key (optional){% else %}Replace credential{% endif %}
-        <input name="secret" type="password" maxlength="512" autocomplete="new-password" spellcheck="false">
+        <input name="secret" type="password" minlength="8" maxlength="512" pattern="[!-~]{8,512}" autocomplete="new-password" spellcheck="false">
       </label>
       <p>Leave blank to keep the existing credential. It is never displayed.</p>
       {% if name == 'browserless_cloud' %}

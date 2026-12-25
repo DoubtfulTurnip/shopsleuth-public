@@ -365,3 +365,7 @@ input:disabled, select:disabled, textarea:disabled { opacity: .68; cursor: not-a
 .stats-empty-state { display: flex; align-items: center; gap: 1rem; margin-top: .8rem; min-width: 0; }
 .stats-empty-state img { width: 72px; height: 72px; border: 1px solid var(--line); border-radius: var(--control); flex: 0 0 72px; }
 .stats-empty-state .stats-empty { margin: 0; min-width: 0; }
+
+/* Invalid fields carry text as well as an outline so colour is never the only cue. */
+.field-error { color: var(--failure-dot); font-size: .85rem; font-weight: 650; margin: .25rem 0 .65rem; display: block; }
+.integration-settings [aria-invalid="true"], form [aria-invalid="true"] { outline: 2px solid var(--failure-dot); outline-offset: 2px; }

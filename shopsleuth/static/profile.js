@@ -11,7 +11,12 @@ async function request(body, endpoint = "/api/profile", confirmed = false) {
   const options = body ? {method: "POST", headers: {"Content-Type": "application/json", "X-CSRF-Token": csrf, ...(confirmed ? {"X-Confirm-Destructive":"yes"} : {})}, body: JSON.stringify(body)} : {};
   const response = await fetch(endpoint, options);
   const result = await response.json();
-  if (!response.ok) throw new Error(result.error || "Could not load your profile.");
+  if (!response.ok) {
+    const error = new Error(result.error || "Could not load your profile.");
+    error.fields = result.fields || {};
+    error.status = response.status;
+    throw error;
+  }
   return result;
 }
 function render(data) {
@@ -30,7 +35,7 @@ function render(data) {
     const label = document.createElement("label");
     label.textContent = "Replace personal credential";
     const input = document.createElement("input");
-    input.type = "password"; input.autocomplete = "new-password"; input.minLength = 8;
+    input.type = "password"; input.name = "secret"; input.autocomplete = "new-password"; input.minLength = 8; input.pattern = "[!-~]{8,512}";
     input.maxLength = 512; input.required = true; input.placeholder = "Enter new key";
     label.append(input);
     const save = document.createElement("button");
@@ -53,13 +58,18 @@ function render(data) {
 async function change(name, value, input) {
   if (saving) return;
   saving = true;
-  input.value = "";
+  fieldFeedback.clear(input);
   status.textContent = "Saving…";
   try {
     render(await request({revision, keys: {[name]: value}}, "/api/profile", value === null));
+    input.value = "";
     status.textContent = value === null ? "Personal key removed." : "Personal key saved.";
   } catch (error) {
     status.textContent = error.message;
+    if (error.status === 400 && value !== null) {
+      fieldFeedback.mark(input,error.fields.secret || error.message);
+      fieldFeedback.focus(input);
+    } else input.value = "";
   } finally { saving = false; }
 }
 request().then(data => { render(data); status.textContent = ""; })
