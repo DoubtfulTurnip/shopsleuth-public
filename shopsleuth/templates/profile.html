@@ -22,16 +22,16 @@
     </div>
   </header>
   <main id="main" class="shell workspace profile-workspace">
-    <header class="admin-intro"><p class="section-label">Your account</p><h1>Your profile</h1><p>Manage your own credentials and community statistics preferences.</p></header>
+    <header class="admin-intro"><p class="section-label">Your account</p><h1>Your profile</h1><p>Manage your own keys and decide whether to contribute to community statistics.</p></header>
     <div class="profile-summary">
     <section class="report integration-settings">
       <h2>Account</h2>
-      <p id="profile-identity">Signed in with single sign-on.</p>
-      <p>Identity and account access are managed by your sign-in provider.</p>
+      <p id="profile-identity">Signed in.</p>
+      <p>Your sign-in provider manages your account and access.</p>
     </section>
     <section class="report integration-settings" aria-labelledby="statistics-heading">
       <h2 id="statistics-heading">Community statistics</h2>
-      <p>Contribute anonymous aggregate usage statistics only for clearly ordinary products identified automatically from public retailer evidence. Sensitive and uncertain checks are excluded. You can turn this off at any time to remove your retained contributions, including earlier activity, from shared totals.</p>
+      <p>Count my checks towards anonymous totals only when public shop pages clearly identify ordinary products. Sensitive and uncertain checks never count. You can turn this off at any time to remove your saved contributions, including earlier checks, from the totals.</p>
       <form id="statistics-form">
         <label><input type="checkbox" name="enabled" disabled> Include my activity in community statistics</label>
         <button type="submit" disabled>Save preference</button>
@@ -41,7 +41,7 @@
     </div>
     <section class="admin-section" aria-labelledby="api-heading">
       <h2 id="api-heading">Your API keys</h2>
-      <p>Personal credentials replace the global credential for your investigations only. They are encrypted and never displayed. Providers, endpoints and limits remain controlled by the administrator. Removing a personal key restores the global default. Your key is not used for a provider that is disabled or skipped by the service.</p>
+      <p>API keys let a service recognise your own account. If you add one here, it is used for your checks instead of the administrator’s key. Your saved keys are encrypted and never shown. The administrator still controls which services are available and their limits. Remove your personal key to use the administrator’s key again, if available. Only enabled services can use your key.</p>
       <p id="profile-status" role="status" aria-live="polite">Loading…</p>
       <div id="profile-providers"></div>
     </section>

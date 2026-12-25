@@ -23,16 +23,16 @@
 </div></header>
 <main id="main" class="shell workspace">
   <header class="admin-intro"><h1>{{ 'Bug and feature reports' if admin else 'Feedback' }}</h1>
-    <p>{{ 'Review reports from signed-in users and record the outcome.' if admin else 'Tell us what could work better. Your reports are visible to you and the administrators.' }}</p>
+    <p>{{ 'Review reports from signed-in users and record the outcome.' if admin else 'Tell us what is not working or what we could improve. Only you and the administrators can see your reports.' }}</p>
   </header>
   {% if not admin %}
   <section class="report feedback-form" aria-labelledby="feedback-title">
     <h2 id="feedback-title">Send feedback</h2>
     <form class="integration-settings" id="feedback-form">
-      <label for="kind">Type</label><select id="kind" name="kind"><option value="bug">Bug</option><option value="feature">Feature request</option></select>
-      <label for="summary">Summary</label><input id="summary" name="summary" maxlength="120" required>
-      <label for="description">Description</label><textarea id="description" name="description" maxlength="2000" rows="5" required aria-describedby="privacy-help"></textarea>
-      <p id="privacy-help" class="field-help">Describe the issue without URLs, email addresses, API keys, passwords or other private details.</p>
+      <label for="kind">Type</label><select id="kind" name="kind"><option value="bug">Something is broken</option><option value="feature">Suggest an improvement</option></select>
+      <label for="summary">Short title</label><input id="summary" name="summary" maxlength="120" required>
+      <label for="description">What happened, or what would help?</label><textarea id="description" name="description" maxlength="2000" rows="5" required aria-describedby="privacy-help"></textarea>
+      <p id="privacy-help" class="field-help">Leave out links, email addresses, API keys, passwords and other private details.</p>
       <button type="submit">Send feedback</button>
       <p role="status" aria-live="polite" class="feedback-message"></p>
     </form>

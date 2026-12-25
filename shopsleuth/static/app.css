@@ -465,6 +465,19 @@ input:disabled, select:disabled, textarea:disabled { opacity: .68; cursor: not-a
 .confirm-dialog p { margin: .65rem 0 1.2rem; color: var(--muted); }
 .confirm-dialog .app-limit-actions { justify-content: flex-end; }
 @media (max-width: 32rem) { .confirm-dialog .app-limit-actions > button { flex: 1 1 auto; } }
+.limitation-help { display: block; }
+/* Brief feedback for actual UI state changes; no simulated loading progress. */
+@keyframes reveal-feedback {
+  from { opacity: .76; transform: translateY(3px); }
+  to { opacity: 1; transform: none; }
+}
+.progress-panel { transition: background-color 160ms ease, border-color 160ms ease; }
+.progress-panel:not([hidden]) #status > strong,
+.investigation-report:not([hidden]) .report-summary,
+#guest-report > .share-preview,
+.confirm-dialog[open] { animation: reveal-feedback 180ms ease-out both; }
+button, .button { transition: background-color 160ms ease, border-color 160ms ease, color 160ms ease, transform 100ms ease; }
+input, textarea, select { transition: border-color 140ms ease, background-color 140ms ease; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition-duration: 0s !important; animation-duration: 0s !important; scroll-behavior: auto !important; }
   button:active:not([disabled]), .button:active { transform: none; }

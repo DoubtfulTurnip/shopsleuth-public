@@ -78,6 +78,11 @@ def exercise(browser, base, width, height, output):
         return page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--action').trim()")
 
     assert scheme() == "dark", "Dark mode must be the default"
+    # Motion preferences must remove animation and transition durations.
+    page.emulate_media(reduced_motion="reduce")
+    assert page.locator(".checker").evaluate("el => getComputedStyle(el).animationDuration === '0s'")
+    assert page.get_by_role("link", name="Sign in with Authentik").evaluate("el => getComputedStyle(el).transitionDuration === '0s'")
+    page.emulate_media(reduced_motion="no-preference")
     accent_values = {"dark": set(), "light": set()}
     canvas_values = {"dark": set(), "light": set()}
     for mode in ("dark", "light"):
@@ -153,7 +158,8 @@ def exercise(browser, base, width, height, output):
     expect(page.get_by_role("status")).to_contain_text("Report ready")
     expect(page.get_by_role("link", name="View report")).to_have_attribute("href", "#headline")
     expect(page.get_by_text("Insufficient information", exact=True)).to_be_visible()
-    expect(page.get_by_text("The retailer rate limited this request (HTTP 429).")).to_be_visible()
+    expect(page.get_by_text("The retailer rate limited this request (HTTP 429).", exact=False).first).to_be_visible()
+    expect(page.get_by_text("The shop is limiting requests. This does not tell us whether it is safe.")).to_be_visible()
     assert page.locator("#report").bounding_box()["y"] < page.locator(".community-stats").bounding_box()["y"]
     page.get_by_role("link", name="View report").click()
     expect(page.locator("#headline")).to_be_focused()
@@ -240,8 +246,8 @@ def exercise(browser, base, width, height, output):
     expect(page.get_by_role("heading", name="Feedback", exact=True)).to_be_visible()
     if output:
         page.screenshot(path=str(output / f"feedback-{width}.png"), full_page=True, animations="disabled")
-    page.get_by_label("Summary").fill("Synthetic feedback " + str(width))
-    page.get_by_label("Description").fill("Fixture only.")
+    page.get_by_label("Short title").fill("Synthetic feedback " + str(width))
+    page.get_by_label("What happened, or what would help?").fill("Fixture only.")
     page.get_by_role("button", name="Send feedback").click()
     expect(page.get_by_role("heading", name="Synthetic feedback " + str(width))).to_be_visible()
     page.goto(base + "/admin/reports")

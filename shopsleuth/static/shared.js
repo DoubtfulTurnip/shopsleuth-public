@@ -9,6 +9,6 @@ const guest = document.querySelector("#guest-report");
     guest.replaceChildren();
     showSharedProjection(guest, result);
   } catch {
-    guest.textContent = "This shared link is unavailable or has rotated. Ask the owner for the current link.";
+    guest.textContent = "This shared link is no longer available or has changed. Ask the person who shared it for the latest link.";
   }
 })();
