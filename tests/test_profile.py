@@ -42,7 +42,7 @@ class ProfileTests(unittest.TestCase):
             self.assertIn(b"Profile", alice.get("/").data)
             body = {"revision": 0, "keys": {"brave": credential}}
             self.assertEqual(alice.post("/api/profile", json=body).status_code, 403)
-            headers = {"X-CSRF-Token": "fixture-csrf"}
+            headers = {"X-CSRF-Token": "fixture-csrf", "X-Confirm-Destructive": "yes"}
             response = alice.post("/api/profile", json=body, headers=headers)
             self.assertEqual(response.status_code, 200)
             self.assertNotIn(credential.encode(), response.data)
@@ -63,7 +63,7 @@ class ProfileTests(unittest.TestCase):
 
     def test_disabled_provider_and_invalid_edits(self):
         alice = self.user("alice")
-        headers = {"X-CSRF-Token": "fixture-csrf"}
+        headers = {"X-CSRF-Token": "fixture-csrf", "X-Confirm-Destructive": "yes"}
         for keys in ({"endpoint": "fixture-credential"}, {"brave": "short"}, {"brave": {"enabled": True}}):
             self.assertEqual(alice.post("/api/profile", json={"revision": 0, "keys": keys}, headers=headers).status_code, 400)
         self.assertEqual(alice.post("/api/profile", json={"revision": 0, "keys": {"brave": "fixture-credential"}},

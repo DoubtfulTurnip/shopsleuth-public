@@ -50,7 +50,7 @@ class IdentityTests(unittest.TestCase):
         sid = client.get_cookie("__Host-shopsleuth").value
         with db.connection(self.path) as con:
             data = json.loads(con.execute("SELECT data FROM sessions WHERE id=?", (sid,)).fetchone()[0])
-        return response.status_code, {"X-CSRF-Token": data["csrf"]}
+        return response.status_code, {"X-CSRF-Token": data["csrf"], "X-Confirm-Destructive": "yes"}
 
     def admin(self):
         status, self.headers = self.login(self.client, "s-admin", ["shoppers", "admins"], preferred_username="owner")

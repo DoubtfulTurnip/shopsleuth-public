@@ -42,7 +42,7 @@ class AdminSettingsTests(unittest.TestCase):
         self.sid = new_sid
         with db.connection(self.database) as con:
             d = con.execute("SELECT data FROM sessions WHERE id=?", (new_sid,)).fetchone()
-        self.csrf = {"X-CSRF-Token": json.loads(d["data"])["csrf"]}
+        self.csrf = {"X-CSRF-Token": json.loads(d["data"])["csrf"], "X-Confirm-Destructive": "yes"}
         return response
 
     def read(self):
@@ -80,6 +80,19 @@ class AdminSettingsTests(unittest.TestCase):
         self.assertEqual(self.save(0, {"brave": {"enabled": False}}).status_code, 409)
         self.assertEqual(self.save(1, {"brave": {"enabled": False, "clear_secret": True}}).status_code, 200)
         self.assertFalse(self.read().json["providers"]["brave"]["configured"])
+
+    def test_destructive_actions_require_explicit_confirmation(self):
+        self.login(["users", "admins"])
+        self.assertEqual(self.save(0, {"brave": {"secret": FIXTURE_TOKEN, "enabled": True}}).status_code, 200)
+        headers = {"X-CSRF-Token": self.csrf["X-CSRF-Token"]}
+        response = self.client.post("/api/admin/settings", json={
+            "revision": 1, "providers": {"brave": {"enabled": False, "clear_secret": True}}
+        }, headers=headers)
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("Confirm", response.json["error"])
+        self.assertTrue(self.read().json["providers"]["brave"]["active"])
+        self.assertEqual(self.save(1, {"brave": {"enabled": False, "clear_secret": True}}).status_code, 200)
+        self.assertFalse(self.read().json["providers"]["brave"]["credential_configured"])
 
     def test_unknown_keys_bad_types_and_unbounded_budget_rejected(self):
         self.login(["users", "admins"])

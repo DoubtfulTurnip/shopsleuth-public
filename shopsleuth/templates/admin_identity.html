@@ -9,13 +9,14 @@
   <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='mark.svg') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='identity.css') }}">
+  <script src="{{ url_for('static', filename='confirm.js') }}" defer></script>
   <script src="{{ url_for('static', filename='identity.js') }}" defer></script>
 </head>
 <body>
 <a class="skip-link" href="#main">Skip to content</a>
 <header class="topbar"><div class="shell topbar-inner">
   <a class="brand" href="{{ url_for('index') }}"><img src="{{ url_for('static', filename='mark.svg') }}" alt="" width="32" height="32">ShopSleuth</a>
-  <nav aria-label="Workspace and appearance"><a href="{{ url_for('admin_page') }}">Back to Admin</a>{% include 'theme_toggle.html' %}</nav>
+  <nav aria-label="Workspace and appearance"><a class="button nav-action" href="{{ url_for('admin_page') }}">Back to Admin</a>{% include 'theme_toggle.html' %}</nav>
 </div></header>
 <main id="main" class="shell workspace">
   <header class="admin-intro"><h1>Users and sign-in</h1>
@@ -57,7 +58,7 @@
       <div id="oidc-actions" class="app-limit-actions" hidden>
         <button type="button" id="oidc-test">Verify with Authentik</button>
         <button type="button" id="oidc-activate">Activate verified draft</button>
-        <button type="button" id="oidc-discard" class="secondary">Discard draft</button>
+        <button type="button" id="oidc-discard" class="danger">Discard draft</button>
       </div>
     </div>
   </section>
