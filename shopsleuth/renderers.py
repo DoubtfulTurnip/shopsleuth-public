@@ -8,7 +8,7 @@ import urllib3
 from bs4 import BeautifulSoup
 
 from .fetch import MAX_BYTES, UnsafeURL, normalise, pinned_ip
-from .private_endpoints import effective
+from .private_endpoints import effective, probe_endpoint
 from .searx import PRIVATE_WORDS, PRODUCT_PARENTS
 
 LABELS = {"firecrawl": "Firecrawl", "browserless": "Browserless (self-hosted)",
@@ -143,18 +143,35 @@ def render(name, config, url, blocked, reserve):
 
 
 def probe(name, endpoint):
-    """Only a saved, approved private origin. No credentials or page render."""
-    if name not in ("firecrawl", "browserless") or not endpoint or endpoint != deployment_endpoint(name, endpoint):
-        return False
+    """Return the HTTP status of a saved approved origin, or None.
+
+    A probe-only origin cannot be used by render(). No credentials, response
+    body, redirects, retailer requests or caller-provided paths are involved.
+    Firecrawl readiness uses its current health endpoint, falling back to the
+    legacy readiness path only when the current endpoint is not found.
+    """
+    if not endpoint or endpoint != probe_endpoint(name, endpoint):
+        return None
     pool = urllib3.PoolManager(cert_reqs="CERT_REQUIRED")
     response = None
     try:
-        response = pool.request("GET", endpoint + "/", redirect=False, retries=False,
-                                timeout=urllib3.Timeout(connect=2, read=2, total=3),
-                                preload_content=False, decode_content=False)
-        return 100 <= response.status < 600
+        paths = ("/health/readiness", "/v0/health/readiness") if name == "firecrawl" else ("/",)
+        deadline = time.monotonic() + 4
+        for path in paths:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return None
+            response = pool.request("GET", endpoint + path, redirect=False, retries=False,
+                                    timeout=urllib3.Timeout(connect=min(2, remaining), read=min(2, remaining),
+                                                            total=remaining),
+                                    preload_content=False, decode_content=False)
+            status = response.status
+            if status != 404 or path == paths[-1]:
+                return status if 100 <= status < 600 else None
+            response.close()
+            response = None
     except (urllib3.exceptions.HTTPError, OSError):
-        return False
+        return None
     finally:
         if response is not None:
             response.close()

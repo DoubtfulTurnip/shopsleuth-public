@@ -123,7 +123,8 @@ function show(settings) {
         + " (" + sourceLabels[provider.field_sources.secret] + ")");
     }
     if (provider.mode) details.push("Mode: " + provider.mode);
-    if (provider.endpoint_draft) details.push("Saved draft: " + provider.endpoint_draft + " (not approved for use)");
+    if (provider.endpoint_draft) details.push("Saved draft: " + provider.endpoint_draft + (provider.probe_only ? " (connection test approved; rendering not approved)" : " (not approved for use)"));
+    else if (provider.probe_only) details.push("Connection test approved; rendering requires network isolation.");
     else if (provider.endpoint_draft_allowed && provider.endpoint_requires_allowlist) details.push("Save a private URL as a draft. Deployment approval and isolation are required to use it.");
     for (const [name, label] of Object.entries(fieldLabels)) {
       const source = provider.field_sources[name];
@@ -134,8 +135,11 @@ function show(settings) {
     status.textContent = details.join(" · ");
     form.elements.enabled.checked = provider.enabled;
     form.elements.enabled.dataset.initial = String(provider.enabled);
-    if (form.elements.secret) form.elements.secret.value = "";
-    if (form.elements.clear_secret) form.elements.clear_secret.checked = false;
+    if (form.elements.secret) {
+      form.elements.secret.value = "";
+      form.elements.secret.dataset.configured = String(provider.credential_configured);
+    }
+
     for (const field of editableFields) {
       const input = form.elements[field];
       if (!input) continue;
@@ -144,19 +148,34 @@ function show(settings) {
     }
     for (const item of form.elements) {
       if (!item.name) continue;
-      const field = item.name === "clear_secret" ? "secret" : item.name;
+      const field = item.name;
       const endpointHint = field === "endpoint" && provider.endpoint_requires_allowlist && !provider.endpoint_draft_allowed
         ? "No approved endpoint. Set SHOPSLEUTH_" + form.dataset.provider.toUpperCase() + "_ALLOWED_URLS in deployment."
         : "";
-      if (item.name === "clear_secret") {
-        item.dataset.locked = provider.locked.secret || !settings.editable ? "1" : "0";
-        item.disabled = item.dataset.locked === "1";
-      } else {
-        lockField(item, provider.locked[field], settings.editable, null, endpointHint);
-      }
+      lockField(item, provider.locked[field], settings.editable, null, endpointHint);
     }
     lockAppButtons(form, settings.editable && Array.from(form.elements).some(item => item.name && !item.disabled));
+    const probe = form.querySelector("[data-probe]");
+    if (probe) {
+      probe.dataset.locked = settings.editable ? "0" : "1";
+      probe.disabled = !settings.editable;
+    }
+    const saveURL = form.querySelector("[data-save-url]");
+    if (saveURL) {
+      saveURL.dataset.locked = !settings.editable || Boolean(provider.locked.endpoint) ? "1" : "0";
+      saveURL.disabled = saveURL.dataset.locked === "1";
+    }
+    const disable = form.querySelector("[data-disable]");
+    const remove = form.querySelector("[data-remove]");
+    disable.dataset.locked = !settings.editable || !provider.enabled || Boolean(provider.locked.enabled) ? "1" : "0";
+    disable.disabled = disable.dataset.locked === "1";
+    if (remove) {
+      remove.dataset.locked = !settings.editable || !provider.credential_configured || Boolean(provider.locked.secret || (provider.locked.enabled && provider.enabled)) ? "1" : "0";
+      remove.disabled = remove.dataset.locked === "1";
+    }
   }
+  document.querySelector("#save-all-fetch-settings").disabled = !settings.editable || !fetchForms().some(form =>
+    Array.from(form.elements).some(control => control.name && !control.disabled));
   showTiers(settings);
   if (!settings.editable) {
     statusText.textContent = "Encrypted settings are unavailable. Check the deployment key; no provider is active.";
@@ -178,44 +197,131 @@ settingsRequest().then(settings => {
   show(settings);
 }).catch(error => { statusText.textContent = error.message; });
 
+function collectProviderChanges(form) {
+  const changes = {};
+  const enabled = form.elements.enabled;
+  if (!enabled.disabled && String(enabled.checked) !== enabled.dataset.initial) changes.enabled = enabled.checked;
+  if (form.elements.secret?.value && !form.elements.secret.disabled) changes.secret = form.elements.secret.value;
+  for (const field of editableFields) {
+    const input = form.elements[field];
+    if (!input || input.disabled || input.value === input.dataset.initial) continue;
+    changes[field] = numberFields.has(field) ? Number(input.value) : input.value.trim();
+  }
+  return changes;
+}
+function fetchForms() {
+  return forms.filter(form => ["firecrawl", "browserless", "browserless_cloud"].includes(form.dataset.provider));
+}
 for (const form of forms) {
   form.addEventListener("submit", async event => {
     event.preventDefault();
-    const changes = {};
     const enabled = form.elements.enabled;
-    if (!enabled.disabled && String(enabled.checked) !== enabled.dataset.initial) changes.enabled = enabled.checked;
-    if (form.elements.secret?.value && !form.elements.secret.disabled) changes.secret = form.elements.secret.value;
-    if (form.elements.clear_secret?.checked && !form.elements.clear_secret.disabled) changes.clear_secret = true;
-    for (const field of editableFields) {
-      const input = form.elements[field];
-      if (!input || input.disabled || input.value === input.dataset.initial) continue;
-      changes[field] = numberFields.has(field) ? Number(input.value) : input.value.trim();
-    }
+    const changes = collectProviderChanges(form);
     if (!Object.keys(changes).length) {
       statusText.textContent = "No settings changed.";
+      form.querySelector(".provider-save-status").textContent = "No settings changed.";
       return;
     }
-    const button = form.querySelector("button[type=submit]");
-    button.disabled = true;
-    statusText.textContent = "Saving settings.";
-    try {
-      const settings = await settingsRequest({
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
-        body: JSON.stringify({ revision, providers: { [form.dataset.provider]: changes } }),
-      });
-      statusText.textContent = "Settings saved.";
-      show(settings);
-    } catch (error) {
-      statusText.textContent = error.message;
-    } finally {
-      if (form.elements.secret) form.elements.secret.value = "";
-      button.disabled = revision === null || button.dataset.locked === "1";
+    const disabling = changes.enabled === false;
+    const switchesAI = changes.enabled === true && ["ollama", "openrouter"].includes(form.dataset.provider);
+    const replacesCredential = Boolean(changes.secret && form.elements.secret?.dataset.configured === "true");
+    const clearsEndpoint = changes.endpoint === "";
+    if ((replacesCredential || clearsEndpoint) && !await confirmAction(replacesCredential ? "Replace credential?" : "Remove saved endpoint?",
+      "The saved configuration will be overwritten.", "Confirm change")) return;
+    if ((disabling || switchesAI) && !await confirmAction(disabling ? "Disable provider?" : "Switch AI provider?",
+      disabling ? "New investigations will no longer use this provider." : "Enabling this provider switches off the other AI provider.",
+      disabling ? "Disable provider" : "Switch provider")) {
+      enabled.checked = enabled.dataset.initial === "true"; return;
     }
+    await saveProvider(form, changes, disabling || switchesAI || replacesCredential || clearsEndpoint);
   });
+  form.querySelector("[data-save-url]")?.addEventListener("click", async event => {
+    if (event.currentTarget.disabled) return;
+    const input = form.elements.endpoint;
+    if (!input.reportValidity()) return;
+    const endpoint = input.value.trim();
+    if (endpoint === input.dataset.initial) {
+      form.querySelector(".provider-save-status").textContent = "This URL is already saved."; return;
+    }
+    if (!endpoint && !await confirmAction("Remove saved endpoint?", "The existing service URL will be removed.", "Remove endpoint")) return;
+    await saveProvider(form, {endpoint}, !endpoint);
+  });
+  for (const button of form.querySelectorAll("[data-disable], [data-remove]")) {
+    button.addEventListener("click", async () => {
+      if (button.disabled) return;
+      const removing = button.hasAttribute("data-remove");
+      if (!await confirmAction(removing ? "Remove credential and disable provider?" : "Disable provider?",
+        removing ? "The saved credential will be permanently removed. New investigations will no longer use this provider." :
+          "The saved configuration is retained, but new investigations will no longer use this provider.",
+        removing ? "Remove and disable" : "Disable provider")) return;
+      const changes = removing ? {clear_secret: true} : {enabled: false};
+      if (removing && form.elements.enabled.dataset.locked !== "1") changes.enabled = false;
+      await saveProvider(form, changes, true);
+    });
+  }
+}
+let providerSaving = false;
+document.querySelector("#save-all-fetch-settings").addEventListener("click", async event => {
+  if (providerSaving || revision === null) return;
+  const button = event.currentTarget;
+  const status = document.querySelector("#all-fetch-status");
+  const selected = fetchForms();
+  if (!selected.every(form => form.reportValidity())) { status.textContent = "Check the highlighted field."; return; }
+  const updates = Object.fromEntries(selected.map(form => [form.dataset.provider, collectProviderChanges(form)])
+    .filter(([, changes]) => Object.keys(changes).length));
+  if (!Object.keys(updates).length) { status.textContent = "No settings changed."; return; }
+  const destructive = selected.some(form => {
+    const fields = updates[form.dataset.provider];
+    return fields && (fields.enabled === false || fields.endpoint === "" ||
+      (fields.secret && form.elements.secret?.dataset.configured === "true"));
+  });
+  if (destructive && !await confirmAction("Confirm fetch tier changes?", "This will disable a provider, remove a URL or replace a saved credential. Confirm to save all changes.", "Save changes")) return;
+  providerSaving = true;
+  button.disabled = true;
+  for (const form of selected) for (const control of form.elements) control.disabled = true;
+  status.textContent = "Saving fetch tier settings.";
+  try {
+    const settings = await settingsRequest({
+      method:"POST", headers:{"Content-Type":"application/json","X-CSRF-Token":csrfToken,
+        ...(destructive ? {"X-Confirm-Destructive":"yes"} : {})},
+      body:JSON.stringify({revision,providers:updates})
+    });
+    show(settings);
+    status.textContent = "Fetch tier settings saved.";
+  } catch (error) {
+    status.textContent = error.message + " No changes were saved. Check each provider; use Save URL only for a draft.";
+    for (const form of selected) if (form.elements.secret) form.elements.secret.value = "";
+  } finally {
+    for (const form of selected) restoreForm(form);
+    button.disabled = false;
+    providerSaving = false;
+  }
+});
+async function saveProvider(form, changes, confirmed = false) {
+  if (providerSaving) return;
+  providerSaving = true;
+  const localStatus = form.querySelector(".provider-save-status");
+  for (const control of form.elements) control.disabled = true;
+  localStatus.textContent = statusText.textContent = "Saving settings.";
+  try {
+    const settings = await settingsRequest({
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken,
+        ...(confirmed ? {"X-Confirm-Destructive": "yes"} : {}) },
+      body: JSON.stringify({ revision, providers: { [form.dataset.provider]: changes } }),
+    });
+    show(settings);
+    localStatus.textContent = statusText.textContent = "Settings saved.";
+  } catch (error) {
+    localStatus.textContent = statusText.textContent = error.message + (changes.secret ? " Re-enter the credential before retrying." : " Your unsaved inputs remain here.");
+  } finally {
+    if (form.elements.secret) form.elements.secret.value = "";
+    restoreForm(form);
+    providerSaving = false;
+  }
 }
 
-async function saveAppLimits(changes, form = appForm, status = appStatus, message = "App limits saved.") {
+async function saveAppLimits(changes, form = appForm, status = appStatus, message = "App limits saved.", confirmed = false) {
   if (revision === null) return;
   if (!Object.keys(changes).length) {
     status.textContent = "No settings changed.";
@@ -226,7 +332,7 @@ async function saveAppLimits(changes, form = appForm, status = appStatus, messag
   try {
     const updated = await settingsRequest({
       method: "POST",
-      headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
+      headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken, ...(confirmed ? {"X-Confirm-Destructive": "yes"} : {}) },
       body: JSON.stringify({ revision, app: changes }),
     });
     show(updated);
@@ -247,8 +353,8 @@ appForm.addEventListener("submit", event => {
   }
   saveAppLimits(changes);
 });
-resetAppLimits.addEventListener("click", () => {
-  saveAppLimits(Object.fromEntries(appFields.filter(field => !appForm.elements[field].disabled).map(field => [field, null])));
+resetAppLimits.addEventListener("click", async () => {
+  if (await confirmAction("Restore deployment defaults?", "Saved app-limit overrides will be removed.", "Restore defaults")) saveAppLimits(Object.fromEntries(appFields.filter(field => !appForm.elements[field].disabled).map(field => [field, null])), appForm, appStatus, "App limits saved.", true);
 });
 
 appearance.addEventListener("submit", event => {
@@ -256,8 +362,8 @@ appearance.addEventListener("submit", event => {
   saveAppLimits({login_button_text: appearance.elements.login_button_text.value.trim()},
     appearance, appearanceStatus, "Saved.");
 });
-document.querySelector("#reset-login-label").addEventListener("click", () => {
-  saveAppLimits({login_button_text: null}, appearance, appearanceStatus, "Default restored.");
+document.querySelector("#reset-login-label").addEventListener("click", async () => {
+  if (await confirmAction("Restore default label?", "The saved sign-in label will be removed.", "Restore default")) saveAppLimits({login_button_text: null}, appearance, appearanceStatus, "Default restored.", true);
 });
 
 const workerLabels = {
@@ -383,11 +489,15 @@ for (const button of document.querySelectorAll("[data-probe]")) {
   button.addEventListener("click", async () => {
     const status = document.querySelector('[data-probe-status="' + button.dataset.probe + '"]');
     button.disabled = true;
-    status.textContent = "Checking saved endpoint.";
+    status.textContent = "Checking approved endpoint.";
     try {
       const response = await fetch("/api/admin/renderer-probe", {
         method:"POST", headers:{"Content-Type":"application/json","X-CSRF-Token":csrfToken},
-        body:JSON.stringify({provider:button.dataset.probe})
+        body:JSON.stringify({
+          provider:button.dataset.probe,
+          ...(button.form?.elements.endpoint && !button.form.elements.endpoint.disabled &&
+            button.form.elements.endpoint.value.trim() ? {endpoint:button.form.elements.endpoint.value.trim()} : {})
+        })
       });
       const result = await response.json();
       status.textContent = response.ok ? result.message : (result.error || "Connection unavailable.");

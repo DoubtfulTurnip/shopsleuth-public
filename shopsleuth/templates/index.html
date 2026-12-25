@@ -9,6 +9,7 @@
   <meta name="color-scheme" content="dark light">
   <script src="{{ url_for('static', filename='theme.js') }}"></script>
   <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='search-options.css') }}">
   <script src="{{ url_for('static', filename='app.js') }}" defer></script>
 </head>
 <body>
@@ -17,8 +18,8 @@
     <div class="shell topbar-inner">
       <a href="{{ url_for('index') }}" class="brand"><img src="{{ url_for('static', filename='mark.svg') }}" alt="" width="32" height="32">ShopSleuth</a>
       <nav aria-label="Account and appearance">
-        {% if is_admin %}<a href="{{ url_for('admin_page') }}">Admin settings</a>{% endif %}
-        {% if signed_in %}<a href="{{ url_for('profile_page') }}">Profile</a><a href="{{ url_for('feedback_page') }}">Feedback</a><button id="logout" class="secondary" type="button">Sign out</button>{% endif %}
+        {% if is_admin %}<a class="button nav-action" href="{{ url_for('admin_page') }}">Admin settings</a>{% endif %}
+        {% if signed_in %}<a class="button nav-action" href="{{ url_for('profile_page') }}">Profile</a><a class="button nav-action" href="{{ url_for('feedback_page') }}">Feedback</a><button id="logout" class="secondary" type="button">Sign out</button>{% endif %}
         {% include 'theme_toggle.html' %}
       </nav>
     </div>
@@ -41,25 +42,41 @@
           </div>
           <p class="field-help" id="url-help">Paste a public link. Leave out private account or checkout links.</p>
           <details class="check-context">
-            <summary>Optional details</summary>
-            <div class="context-grid">
-              <label for="source">Where did you see it?
-                <select id="source">
-                  {% for value, label in sources.items() %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
-                </select>
-              </label>
-              <label for="category">Is the item sensitive?
-                <select id="category">
-                  <option value="">Not specified (excluded from statistics)</option>
-                  <option value="ordinary">Ordinary, non-sensitive shopping</option>
-                  <option value="sensitive">Private or sensitive, including adult items</option>
-                </select>
-              </label>
+            <summary><span class="context-summary-title">Optional details</span><span class="context-summary-hint">Source, privacy and notes</span></summary>
+            <div class="context-fields">
+              <fieldset id="source" aria-describedby="source-help">
+                <legend>Where did you see it?</legend>
+                <p class="field-help" id="source-help">Pick one, or leave it unspecified.</p>
+                <div class="source-choices">
+                  {% for value, label in sources.items() %}
+                  <label class="context-choice"><input type="radio" name="source" value="{{ value }}"{% if not value %} checked{% endif %}><span>{{ label }}</span></label>
+                  {% endfor %}
+                </div>
+              </fieldset>
+              <fieldset id="category" aria-describedby="category-help">
+                <legend>Is the item sensitive?</legend>
+                <p class="field-help" id="category-help">You can leave this unspecified. It will stay out of community statistics.</p>
+                <div class="category-choices">
+                  <label class="context-choice">
+                    <input type="radio" name="category" value="" checked>
+                    <span><strong>Not specified</strong><small>Excluded from statistics</small></span>
+                  </label>
+                  <label class="context-choice">
+                    <input type="radio" name="category" value="ordinary">
+                    <span><strong>Ordinary shopping</strong><small>Non-sensitive; may count based on your profile preference</small></span>
+                  </label>
+                  <label class="context-choice">
+                    <input type="radio" name="category" value="sensitive">
+                    <span><strong>Private or sensitive</strong><small>Including adult items; excluded from statistics</small></span>
+                  </label>
+                </div>
+              </fieldset>
+              <div>
+                <label for="notes">Your notes (optional)</label>
+                <textarea id="notes" rows="3" maxlength="600" placeholder="What caught your eye? Anything you want to remember?"></textarea>
+              </div>
+              <p class="field-help context-privacy-note">These details stay with your own check, not the search providers. Checks with notes, sensitive or unclassified items are excluded from community statistics.</p>
             </div>
-            <label for="notes">Your notes (optional)
-              <textarea id="notes" rows="3" maxlength="600" placeholder="What caught your eye? Anything you want to remember?"></textarea>
-            </label>
-            <p class="field-help">These details stay with your own check, not the search providers. Checks with notes, sensitive or unclassified items are excluded from community statistics.</p>
           </details>
         </form>
         <div id="progress-panel" class="progress-panel" data-state="idle" hidden>

@@ -1,0 +1,68 @@
+/* Search-only optional context. Native radio groups retain keyboard and screen-reader behaviour. */
+.check-context summary {
+  display: list-item;
+  border: 1px solid var(--line);
+  border-radius: .55rem;
+  padding: .65rem .8rem;
+  line-height: 1.35;
+  background: var(--panel);
+}
+.check-context summary:hover { border-color: var(--field-border); }
+.context-summary-title { font-weight: 720; }
+.context-summary-hint { display: block; margin: .25rem 0 0 1.15rem; font-size: .82rem; color: var(--muted); font-weight: 500; }
+.context-fields { display: grid; gap: 1.1rem; margin-top: 1rem; }
+.context-fields fieldset { min-inline-size: 0; border: 0; padding: 0; margin: 0; }
+.context-fields legend { font-size: .95rem; font-weight: 720; padding: 0; }
+.context-fields .field-help { margin-top: .2rem; }
+.source-choices, .category-choices { display: grid; gap: .5rem; margin-top: .65rem; }
+.source-choices { grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr)); }
+.check-context .context-choice {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  min-block-size: 2.75rem;
+  padding: .55rem .65rem;
+  margin: 0;
+  border: 1px solid var(--field-border);
+  border-radius: .6rem;
+  background: var(--field);
+  font-size: .86rem;
+  font-weight: 600;
+  line-height: 1.3;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.check-context .context-choice input[type="radio"] {
+  flex: none;
+  width: 1.15rem;
+  min-height: 0;
+  height: 1.15rem;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--action);
+  cursor: inherit;
+}
+.context-choice:hover { border-color: var(--focus); }
+.context-choice:has(input:checked) {
+  background: var(--success);
+  border-color: var(--focus);
+  box-shadow: inset 0 0 0 1px var(--focus);
+}
+.context-choice:has(input:focus-visible) { outline: 3px solid var(--focus); outline-offset: 3px; }
+.context-choice:has(input:disabled) { opacity: .7; cursor: wait; }
+.category-choices .context-choice { align-items: flex-start; padding: .7rem .75rem; }
+.category-choices strong, .category-choices small { display: block; }
+.category-choices small { margin-top: .2rem; font-size: .8rem; font-weight: 500; color: var(--muted); }
+.context-fields textarea::placeholder { color: var(--muted); opacity: 1; }
+.context-privacy-note {
+  border-top: 1px solid var(--line);
+  padding-top: .7rem;
+}
+@media (min-width: 42rem) {
+  .context-summary-hint { display: inline; margin-inline-start: .6rem; }
+  .category-choices { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (forced-colors: active) {
+  .context-choice:has(input:checked) { border: 2px solid Highlight; box-shadow: none; }
+  .context-choice:has(input:focus-visible) { outline-color: Highlight; }
+}
