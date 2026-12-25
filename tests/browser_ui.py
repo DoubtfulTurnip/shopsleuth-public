@@ -56,13 +56,48 @@ def exercise(browser, base, width, height, output):
         page.screenshot(path=str(output / f"signedout-{width}.png"), full_page=True, animations="disabled")
     def scheme():
         return page.evaluate("getComputedStyle(document.documentElement).colorScheme")
+    def open_appearance():
+        picker = page.locator("#appearance-picker")
+        if picker.get_attribute("open") is None:
+            picker.locator("summary").click()
+        return picker
+
+    def set_mode(mode):
+        open_appearance().get_by_label("Colour mode").select_option(mode)
+
+    def set_accent(accent):
+        open_appearance().get_by_label("Accent colour").select_option(accent)
+
+    def accent_value():
+        return page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--action').trim()")
+
     assert scheme() == "dark", "Dark mode must be the default"
-    page.get_by_role("button", name="Use light theme").click()
+    accent_values = {"dark": set(), "light": set()}
+    for mode in ("dark", "light"):
+        set_mode(mode)
+        assert scheme() == mode
+        for accent in ("sage", "blue", "amber", "plum"):
+            set_accent(accent)
+            accent_values[mode].add(accent_value())
+            contrast()
+            assert page.evaluate("document.documentElement.scrollWidth === window.innerWidth")
+    assert all(len(values) == 4 for values in accent_values.values())
+    page.reload()
+    expect(open_appearance().get_by_label("Accent colour")).to_have_value("plum")
+    expect(open_appearance().get_by_label("Colour mode")).to_have_value("light")
+    page.keyboard.press("Escape")
+    expect(page.locator("#appearance-picker")).not_to_have_attribute("open", "")
+    expect(page.locator("#appearance-picker summary")).to_be_focused()
+    set_accent("sage")
+    set_mode("dark")
+    page.keyboard.press("Escape")
+
+    set_mode("light")
     assert scheme() == "light"
     contrast()
     page.reload()
     assert scheme() == "light"
-    page.get_by_role("button", name="Use dark theme").click()
+    set_mode("dark")
     assert scheme() == "dark"
     expect(page.get_by_role("textbox", name="Website or product URL")).to_have_count(0)
     assert page.request.get(base + "/api/admin/settings").status == 401
@@ -144,11 +179,11 @@ def exercise(browser, base, width, height, output):
     optional.click()
     expect(instagram).to_be_checked()
     expect(notes).to_have_value("Synthetic notes")
-    page.get_by_role("button", name="Use light theme").click()
+    set_mode("light")
     assert scheme() == "light"
     expect(instagram).to_be_checked()
     assert page.evaluate("document.documentElement.scrollWidth === window.innerWidth")
-    page.get_by_role("button", name="Use dark theme").click()
+    set_mode("dark")
     assert scheme() == "dark"
     page.unroute("**/api/jobs")
     selected = []
