@@ -336,6 +336,30 @@ def create_app(settings=None):
         except Exception:
             return jsonify(error="Provider model listing unavailable. You can still enter a model manually."), 502
 
+    @app.post("/api/admin/provider-test")
+    def admin_provider_test():
+        if not has_admin_access():
+            abort(403)
+        from .provider_probe import PROVIDERS, QUOTA, ProbeConfiguration, probe
+        body = request.get_json(silent=True)
+        if (not isinstance(body, dict) or set(body) not in ({"provider"}, {"provider", "confirmed"})
+                or body["provider"] not in PROVIDERS):
+            return jsonify(error="Choose a supported provider."), 400
+        name = body["provider"]
+        if name in QUOTA and body.get("confirmed") is not True:
+            return jsonify(error="Confirm the test first. It may consume provider quota."), 400
+        try:
+            return jsonify(message=probe(database, app.config["SHOPSLEUTH_SETTINGS_KEY"], name))
+        except ProbeConfiguration as exc:
+            return jsonify(error=str(exc)), 400
+        except (SettingsUnavailable, sqlite3.Error):
+            return jsonify(error="Encrypted settings are unavailable."), 503
+        except Exception:
+            message = "Connection test failed. Check the saved configuration, authentication and network access."
+            if name in QUOTA:
+                message += " The attempt may count toward provider quota."
+            return jsonify(error=message), 502
+
     @app.get("/api/admin/fetch-health")
     def admin_fetch_health():
         if not has_admin_access():
