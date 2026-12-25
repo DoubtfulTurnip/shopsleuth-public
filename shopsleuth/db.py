@@ -26,6 +26,10 @@ CREATE TABLE IF NOT EXISTS runtime_settings (
     id INTEGER PRIMARY KEY CHECK (id = 1), revision INTEGER NOT NULL, payload BLOB NOT NULL,
     updated_at REAL NOT NULL
 );
+-- Additive scope of completed reports; legacy reports have no scope.
+CREATE TABLE IF NOT EXISTS job_evidence_scope (
+    job_id TEXT PRIMARY KEY, scope TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS cloud_render_usage (
     month TEXT PRIMARY KEY, requests INTEGER NOT NULL
 );
@@ -124,17 +128,17 @@ def deployment_health(path):
 
 
 def enqueue(path, owner, url, *, max_active_jobs=DEFAULTS["max_active_jobs"],
-            jobs_per_hour=DEFAULTS["jobs_per_hour"], context=None, community_candidate=False):
+            jobs_per_hour=DEFAULTS["jobs_per_hour"], context=None, community_candidate=False, evidence_scope=""):
     now = int(time.time())
     with connection(path) as db:
         db.execute("BEGIN IMMEDIATE")
         duplicate = db.execute(
-            "SELECT jobs.id FROM jobs LEFT JOIN job_context ON job_context.job_id=jobs.id WHERE owner=? AND url=? AND COALESCE(job_context.fingerprint, '')=? AND (status IN ('queued','running') "
-            "OR (status='done' AND finished>? AND COALESCE(started, created) >= "
+            "SELECT jobs.id FROM jobs LEFT JOIN job_context ON job_context.job_id=jobs.id LEFT JOIN job_evidence_scope ON job_evidence_scope.job_id=jobs.id WHERE owner=? AND url=? AND COALESCE(job_context.fingerprint, '')=? AND (status IN ('queued','running') "
+            "OR (status='done' AND finished>? AND COALESCE(job_evidence_scope.scope, '')=? AND COALESCE(started, created) >= "
             "MAX(COALESCE((SELECT updated_at FROM runtime_settings WHERE id=1), 0), "
             "COALESCE((SELECT updated_at FROM user_profiles WHERE owner=jobs.owner), 0)))) "
             "ORDER BY created DESC LIMIT 1",
-            (owner, url, context[0] if context else "", now - 900),
+            (owner, url, context[0] if context else "", now - 900, evidence_scope),
         ).fetchone()
         if duplicate:
             return duplicate["id"]
@@ -171,6 +175,7 @@ def claim(path):
             (now, now - 300),
         )
         db.execute("DELETE FROM jobs WHERE created < ?", (now - 7 * 86400,))
+        db.execute("DELETE FROM job_evidence_scope WHERE NOT EXISTS (SELECT 1 FROM jobs WHERE jobs.id=job_evidence_scope.job_id)")
         db.execute("DELETE FROM job_context WHERE NOT EXISTS (SELECT 1 FROM jobs WHERE jobs.id=job_context.job_id)")
         db.execute("DELETE FROM community_eligibility WHERE NOT EXISTS (SELECT 1 FROM jobs WHERE jobs.id=community_eligibility.job_id)")
         db.execute("DELETE FROM sessions WHERE expires < ?", (now,))
@@ -184,13 +189,15 @@ def claim(path):
         return job
 
 
-def finish(path, job_id, result, *, community_eligible=False):
+def finish(path, job_id, result, *, community_eligible=False, evidence_scope=None):
     with connection(path) as db:
         updated = db.execute(
             "UPDATE jobs SET status=?, result=?, finished=? WHERE id=? AND status='running'",
             ("done" if result else "failed", json.dumps(result) if result else None, int(time.time()), job_id),
         )
         if updated.rowcount:
+            if result and evidence_scope is not None:
+                db.execute("INSERT OR REPLACE INTO job_evidence_scope VALUES (?, ?)", (job_id, evidence_scope))
             if result and community_eligible is True:
                 # Never recreate a candidate deleted by opt-out.
                 db.execute("UPDATE community_eligibility SET eligible=1 WHERE job_id=?", (job_id,))

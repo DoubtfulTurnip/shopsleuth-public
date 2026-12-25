@@ -9,7 +9,7 @@ from .config import Config
 from .policy import release
 from .db import claim, connection, finish, initialise, reserve_render, worker_checkin, record_fetch
 from .investigate import investigate
-from .settings import worker_settings
+from .settings import worker_settings, evidence_scope
 from .redaction import redact_credentials
 from . import notifications
 
@@ -39,8 +39,9 @@ def run():
             url = job["url"]
             # Query strings can contain credentials and can change the listing.
             revision, settings = worker_settings(path, Config.SHOPSLEUTH_SETTINGS_KEY, owner=job['owner'])
-            cacheable = revision is not None and not settings.pop('personal_profile', False) and not urlsplit(url).query
-            cache_key = f"settings:{revision}:{url}"
+            scope = evidence_scope(Config.SHOPSLEUTH_SETTINGS_KEY, revision, settings, Config.BLOCKED_SUFFIXES, job["owner"])
+            cacheable = scope is not None and not settings.pop('personal_profile', False) and not urlsplit(url).query
+            cache_key = f"policy:v1:{scope}:{url}"
             now = int(time.time())
             with connection(path) as db:
                 cached = db.execute(
@@ -76,7 +77,7 @@ def run():
                 item.get("source") == "Retailer website" and item.get("url") == url
                 for item in report["evidence"] if isinstance(item, dict)
             )
-            finish(path, job["id"], report, community_eligible=community_eligible)
+            finish(path, job["id"], report, community_eligible=community_eligible, evidence_scope=scope)
             if not report["evidence"]:
                 notifications.enqueue(path, "no_evidence")
         except Exception:

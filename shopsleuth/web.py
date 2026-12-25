@@ -15,7 +15,7 @@ from .confirmation import required as confirmation_required
 from .policy import LOGIN_DEFAULT, LOGIN_FIELD, release, semantic_version
 from .db import QueueFull, connection, deployment_health, enqueue, get_job, initialise
 from .fetch import UnsafeURL, normalise
-from .settings import InvalidSettings, RevisionConflict, SettingsUnavailable, app_policy, read_settings, save_settings
+from .settings import InvalidSettings, RevisionConflict, SettingsUnavailable, app_policy, read_settings, save_settings, worker_settings, evidence_scope
 
 
 ADMIN_AGE = 20 * 60
@@ -217,15 +217,19 @@ def create_app(settings=None):
             if record.get("endpoint_draft") or "endpoint" in record["locked"]:
                 return jsonify(error="The saved URL is not approved for a connection test. Ask the deployment administrator to approve the exact origin and web egress."), 400
             return jsonify(error="Save the private service URL first, then test the saved connection."), 400
-        status = probe(provider, endpoint)
+        from .settings import saved_renderer_probe_secret
+        credential = saved_renderer_probe_secret(database, app.config["SHOPSLEUTH_SETTINGS_KEY"], provider, endpoint)
+        status = probe(provider, endpoint, credential) if credential else probe(provider, endpoint)
         if status is None:
             return jsonify(error="The saved endpoint did not respond. Check the service and the web container's network route."), 502
         if provider == "firecrawl" and status != 200:
-            return jsonify(error=f"Firecrawl responded with HTTP {status}, but is not ready. Credentials and rendering were not tested."), 502
+            return jsonify(error=f"Firecrawl responded with HTTP {status}, but is not ready. Rendering was not tested."), 502
         label = "Firecrawl readiness passed" if provider == "firecrawl" else "Browserless reachable"
-        message = f"{label} (HTTP {status}). Credentials and rendering were not tested."
+        message = f"{label} (HTTP {status}). " + ("Used the saved credential. Rendering was not tested." if credential else "No credential sent. Rendering was not tested.")
         if provider == "browserless" and status in (401, 403):
-            message = "Browserless reachable and authentication is required. The saved token was not tested."
+            message = "Browserless reachable, but the saved token was rejected. Check the token." if credential else "Browserless reachable; authentication is required. Save its URL and token to test authentication."
+            if credential:
+                return jsonify(error=message), 502
         if probe_only:
             message += " Rendering remains disabled until network isolation is verified."
         if "endpoint" in document and endpoint != record["probe_endpoint"]:
@@ -334,9 +338,12 @@ def create_app(settings=None):
             url = normalise(raw.strip(), app.config["BLOCKED_SUFFIXES"])
             limits = app_policy(database, app.config["SHOPSLEUTH_SETTINGS_KEY"])
             context = community.prepare(app.config["SECRET_KEY"], session["owner"], url, body)
+            key = app.config["SHOPSLEUTH_SETTINGS_KEY"]
+            revision, snapshot = worker_settings(database, key, owner=session["owner"])
+            scope = evidence_scope(key, revision, snapshot, app.config["BLOCKED_SUFFIXES"], session["owner"])
             job_id = enqueue(database, session["owner"], url, max_active_jobs=limits["max_active_jobs"],
                              jobs_per_hour=limits["jobs_per_hour"], context=context,
-                             community_candidate=community.candidate_allowed(url, body))
+                             community_candidate=community.candidate_allowed(url, body), evidence_scope=scope)
         except UnsafeURL as error:
             return jsonify(error=str(error)), 400
         except QueueFull:

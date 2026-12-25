@@ -2,7 +2,7 @@
 <html lang="en-NZ">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="csrf-token" content="{{ csrf }}"><meta name="color-scheme" content="dark light">
+<meta name="csrf-token" content="{{ csrf }}"><link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='mark.svg') }}"><meta name="color-scheme" content="dark light">
 <title>Notifications | ShopSleuth</title>
 <script src="{{ url_for('static', filename='theme.js') }}"></script>
 <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
@@ -12,8 +12,9 @@
 <body>
 <a class="skip-link" href="#main">Skip to content</a>
 <header class="topbar"><div class="shell topbar-inner">
-<a class="brand" href="{{ url_for('index') }}"><img src="{{ url_for('static', filename='mark.svg') }}" width="32" height="32" alt="">ShopSleuth</a>
-<nav aria-label="Workspace and appearance"><a class="button nav-action" href="{{ url_for('admin_page') }}">Back to Admin</a>{% include 'theme_toggle.html' %}</nav>
+{% include 'site_brand.html' %}      <div class="topbar-tools">{% include 'feedback_link.html' %}{% include 'theme_toggle.html' %}</div>
+
+<nav class="workspace-nav" aria-label="Workspace"><a class="button nav-action" href="{{ url_for('admin_page') }}">Back to Admin</a></nav>
 </div></header>
 <main id="main" class="shell workspace">
 <header class="admin-intro"><h1>Notifications</h1><p>Optional operational alerts for failed investigations, missing evidence and new user feedback. Notifications contain no customer data; repeated alerts are limited to once per category and channel every 30 minutes.</p></header>

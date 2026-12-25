@@ -18,8 +18,9 @@
   <a class="skip-link" href="#main">Skip to content</a>
   <header class="topbar">
     <div class="shell topbar-inner">
-      <a href="{{ url_for('index') }}" class="brand"><img src="{{ url_for('static', filename='mark.svg') }}" alt="" width="32" height="32">ShopSleuth</a>
-      <nav aria-label="Workspace and appearance"><a class="button nav-action" href="{{ url_for('index') }}">Back to link checker</a>{% include 'theme_toggle.html' %}</nav>
+      {% include 'site_brand.html' %}
+      <div class="topbar-tools">{% include 'feedback_link.html' %}{% include 'theme_toggle.html' %}</div>
+      <nav class="workspace-nav" aria-label="Workspace"><a class="button nav-action" href="{{ url_for('index') }}">Back to link checker</a></nav>
     </div>
   </header>
   <main class="shell workspace" id="main">
@@ -136,7 +137,7 @@
       <div class="app-limit-actions"><button type="button" class="secondary" data-save-url>Save URL only</button>
       <button type="button" class="secondary" data-probe="{{ name }}">Test connection</button></div>
       <p class="field-help">Save the URL without enabling the provider or changing other settings.</p>
-      <p data-probe-status="{{ name }}" role="status">Tests the service, not actual page rendering. No credentials or retailer requests are sent.</p>
+      <p data-probe-status="{{ name }}" role="status">Tests service health, not page rendering. Only a saved credential for the exact saved approved URL is used; no retailer requests are sent.</p>
       {% if name == 'firecrawl' %}
       <label>Firecrawl API version
         <select name="api_version"><option value="v2">v2 (current)</option><option value="v1">v1 (legacy)</option></select>

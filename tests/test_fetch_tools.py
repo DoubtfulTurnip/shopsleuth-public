@@ -92,6 +92,8 @@ class FetchToolTests(TestCase):
             pool.return_value.request.return_value = provider_result(URL, 200)
             self.assertEqual(renderers.render("firecrawl", config, URL, (), None), PAGE)
             self.assertEqual(pool.return_value.request.call_args.args[1], config["endpoint"] + "/v2/scrape")
+            self.assertEqual(json.loads(pool.return_value.request.call_args.kwargs["body"])["timeout"], 18000)
+            self.assertEqual(pool.return_value.request.call_args.kwargs["timeout"].total, 23)
             pool.return_value.request.return_value = provider_result(URL, 200)
             self.assertEqual(renderers.render("firecrawl", config | {"api_version": "v1"}, URL, (), None), PAGE)
             self.assertEqual(pool.return_value.request.call_args.args[1], config["endpoint"] + "/v1/scrape")
@@ -137,3 +139,22 @@ class FetchToolTests(TestCase):
                 pool.return_value.request.return_value = self.response(PAGE, headers)
                 with self.assertRaises(renderers.RenderingRefused):
                     renderers.render("browserless_cloud", config, URL, (), Mock(return_value=True))
+
+
+    def test_renderer_late_end_of_body_is_not_accepted(self):
+        config = {"endpoint": "https://production-sfo.browserless.io", "secret": "fixture-only", "monthly_limit": 20}
+        response = self.response(PAGE, {"Content-Type": "text/html", "X-Response-Code": "200",
+                                        "X-Response-URL": URL})
+        elapsed = [0.0]
+        def receive(*args, **kwargs):
+            if elapsed[0] == 0:
+                elapsed[0] = 15
+                return PAGE
+            elapsed[0] = 17
+            return b""
+        response.read1.side_effect = receive
+        with patch.object(renderers.urllib3, "PoolManager") as pool, patch.object(renderers, "pinned_ip"), \
+                patch("time.monotonic", side_effect=lambda: elapsed[0]):
+            pool.return_value.request.return_value = response
+            with self.assertRaises(renderers.RenderingUnavailable):
+                renderers.render("browserless_cloud", config, URL, (), Mock(return_value=True))

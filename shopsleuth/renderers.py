@@ -87,7 +87,7 @@ def render(name, config, url, blocked, reserve):
         headers["Authorization"] = "Bearer " + config["secret"]
     request = {"url": url}
     if firecrawl:
-        request.update(formats=["rawHtml"], timeout=12000)
+        request.update(formats=["rawHtml"], timeout=18000)
     version = config.get("api_version", "v2") if firecrawl else None
     if firecrawl and version not in ("v1", "v2"):
         raise RenderingUnavailable
@@ -96,11 +96,15 @@ def render(name, config, url, blocked, reserve):
     # retries. No bot-solving, traffic-masking or browser scripting parameters.
     pool = urllib3.PoolManager(cert_reqs="CERT_REQUIRED")
     response = None
-    deadline = time.monotonic() + 16
+    # A cold self-hosted browser may take over 13 seconds to start and
+    # render; keep local calls bounded, and retain the hosted cost/time bound.
+    total = 15 if cloud else 23
+    read_timeout = 13 if cloud else 20
+    deadline = time.monotonic() + total + 1
     try:
         response = pool.request("POST", endpoint + path, body=json.dumps(request).encode(),
                                 headers=headers, redirect=False, retries=False,
-                                timeout=urllib3.Timeout(connect=3, read=13, total=15),
+                                timeout=urllib3.Timeout(connect=3, read=read_timeout, total=total),
                                 preload_content=False, decode_content=False)
         if response.status in (401, 403, 429, 451) or response.headers.get("cf-mitigated", "").strip().lower() == "challenge":
             raise RenderingRefused
@@ -109,6 +113,8 @@ def render(name, config, url, blocked, reserve):
         data = bytearray()
         while time.monotonic() < deadline and len(data) <= READ_LIMIT:
             chunk = response.read1(min(16384, READ_LIMIT + 1 - len(data)), decode_content=False)
+            if time.monotonic() >= deadline:
+                raise RenderingUnavailable
             if not chunk:
                 break
             data.extend(chunk)
@@ -145,10 +151,11 @@ def render(name, config, url, blocked, reserve):
         pool.clear()
 
 
-def probe(name, endpoint):
+def probe(name, endpoint, secret=None):
     """Return the HTTP status of a saved approved origin, or None.
 
-    A probe-only origin cannot be used by render(). No credentials, response
+    A probe-only origin cannot be used by render(). Only the credential bound
+    to the saved approved origin may be supplied by the admin route. No response
     body, redirects, retailer requests or caller-provided paths are involved.
     Firecrawl readiness uses its current health endpoint, falling back to the
     legacy readiness path only when the current endpoint is not found.
@@ -164,8 +171,9 @@ def probe(name, endpoint):
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 return None
+            auth = {"headers": {"Authorization": "Bearer " + secret}} if secret else {}
             response = pool.request("GET", endpoint + path, redirect=False, retries=False,
-                                    timeout=urllib3.Timeout(connect=min(2, remaining), read=min(2, remaining),
+                                    **auth, timeout=urllib3.Timeout(connect=min(2, remaining), read=min(2, remaining),
                                                             total=remaining),
                                     preload_content=False, decode_content=False)
             status = response.status
