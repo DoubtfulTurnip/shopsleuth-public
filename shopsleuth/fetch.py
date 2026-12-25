@@ -2,6 +2,7 @@
 import ipaddress
 import re
 import socket
+import time
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
 import urllib3
@@ -87,6 +88,7 @@ def fetch(url, blocked_suffixes=(), allowed_types=("text/html", "application/xht
             pool = urllib3.HTTPConnectionPool(ip, port, timeout=timeout)
         target = urlunsplit(("", "", parts.path, parts.query, ""))
         response = None
+        deadline = time.monotonic() + read_seconds + 2
         try:
             response = pool.request(
                 "GET", target, headers={
@@ -107,10 +109,20 @@ def fetch(url, blocked_suffixes=(), allowed_types=("text/html", "application/xht
                 raise FetchFailure("The retailer did not return a supported HTML page.")
             if response.headers.get("Content-Encoding", "identity").lower() != "identity":
                 raise FetchFailure("The retailer returned a compression format this check does not support.")
-            data = response.read(MAX_BYTES + 1, decode_content=False)
-            if len(data) > MAX_BYTES:
-                raise FetchFailure("The retailer page exceeded the retrieval limit.")
-            return url, data
+            data = bytearray()
+            # A socket inactivity timeout alone permits a slow stream to
+            # occupy the single worker indefinitely. Read bounded chunks
+            # and enforce an additional elapsed deadline between reads.
+            while time.monotonic() < deadline:
+                chunk = response.read1(min(16384, MAX_BYTES + 1 - len(data)), decode_content=False)
+                if time.monotonic() >= deadline:
+                    break
+                if not chunk:
+                    return url, bytes(data)
+                data.extend(chunk)
+                if len(data) > MAX_BYTES:
+                    raise FetchFailure("The retailer page exceeded the retrieval limit.")
+            raise FetchFailure("The retailer did not respond within the check's time limit.")
         except urllib3.exceptions.TimeoutError:
             raise FetchFailure("The retailer did not respond within the check's time limit.") from None
         except urllib3.exceptions.SSLError:

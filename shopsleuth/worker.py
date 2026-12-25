@@ -9,28 +9,9 @@ from .config import Config
 from .policy import release
 from .db import claim, connection, finish, initialise, reserve_render, worker_checkin, record_fetch
 from .investigate import investigate
-from .settings import KEYS, worker_settings
+from .settings import worker_settings
+from .redaction import redact_credentials
 from . import notifications
-
-
-def redact_credentials(report, settings):
-    """Do not retain provider credentials even if upstream returns them."""
-    values = {settings.get(env) for env in KEYS.values()}
-    values.update(cfg.get("secret") for cfg in settings.get("fetch_tools", {}).values())
-    secrets = sorted((value for value in values if value), key=len, reverse=True)
-
-    def redact(value):
-        if isinstance(value, str):
-            for credential in secrets:
-                value = value.replace(credential, "[redacted]")
-            return value
-        if isinstance(value, list):
-            return [redact(item) for item in value]
-        if isinstance(value, dict):
-            return {key: redact(item) for key, item in value.items()}
-        return value
-
-    return redact(report)
 
 
 def run():

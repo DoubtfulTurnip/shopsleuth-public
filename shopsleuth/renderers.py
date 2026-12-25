@@ -102,7 +102,7 @@ def render(name, config, url, blocked, reserve):
                                 headers=headers, redirect=False, retries=False,
                                 timeout=urllib3.Timeout(connect=3, read=13, total=15),
                                 preload_content=False, decode_content=False)
-        if response.status in (403, 429, 451):
+        if response.status in (401, 403, 429, 451) or response.headers.get("cf-mitigated", "").strip().lower() == "challenge":
             raise RenderingRefused
         if response.status != 200 or response.headers.get("Content-Encoding", "identity").lower() != "identity":
             raise RenderingUnavailable
@@ -128,7 +128,7 @@ def render(name, config, url, blocked, reserve):
             data = result["rawHtml"].encode()
         else:
             check_status(response.headers.get("X-Response-Code"))
-            if response.headers.get("X-Response-URL", url) != url:
+            if response.headers.get("X-Response-URL") != url:
                 raise RenderingRefused
             if response.headers.get("Content-Type", "").split(";")[0].lower() != "text/html":
                 raise RenderingUnavailable

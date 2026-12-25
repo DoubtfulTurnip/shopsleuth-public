@@ -112,7 +112,9 @@ class QueueTests(unittest.TestCase):
 
 def reply(status=200, headers=None, body=b""):
     response = MagicMock(status=status, headers=headers or {})
-    response.read.return_value = body
+    from io import BytesIO
+    stream = BytesIO(body)
+    response.read1.side_effect = lambda amount, **kw: stream.read(amount)
     return response
 
 
@@ -141,6 +143,18 @@ class FetchTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "redirect limit"):
             self.run_fetch(*[reply(302, {"Location": "/again"})] * 5)
 
+    def test_slow_streaming_body_respects_elapsed_deadline(self):
+        response = reply(200, {"Content-Type": "text/html"}, b"<title>slow</title>")
+        elapsed = [0.0]
+        def drip(*args, **kwargs):
+            elapsed[0] += 3
+            return b"x"
+        response.read1.side_effect = drip
+        with patch("time.monotonic", side_effect=lambda: elapsed[0]):
+            with self.assertRaisesRegex(ValueError, "time limit"):
+                self.run_fetch(response)
+        response.close.assert_called_once()
+
     def test_unsupported_responses_are_refused(self):
         cases = (
             reply(200, {"Content-Type": "application/pdf"}),
@@ -154,6 +168,46 @@ class FetchTests(unittest.TestCase):
 
 
 class SourceTests(unittest.TestCase):
+    def test_provider_response_is_bounded_and_does_not_use_environment_proxy(self):
+        response = MagicMock(status_code=200, headers={"Content-Type": "application/json"})
+        response.__enter__.return_value = response
+        response.json.return_value = {"ok": True}
+        response.raw.read1.side_effect = [b"x" * (1024 * 1024 + 1)]
+        with patch.object(sources.requests, "Session") as factory, \
+             patch.object(sources.requests, "request", return_value=response):
+            session = factory.return_value.__enter__.return_value
+            session.request.return_value = response
+            with self.assertRaisesRegex(ValueError, "retrieval limits"):
+                sources.provider_json("https://provider.example/")
+            self.assertFalse(session.trust_env)
+            self.assertFalse(session.request.call_args.kwargs["allow_redirects"])
+            self.assertTrue(session.request.call_args.kwargs["stream"])
+
+    def test_provider_json_parses_bounded_stream(self):
+        response = MagicMock(status_code=200, headers={"Content-Type": "application/json"})
+        response.__enter__.return_value = response
+        response.raw.read1.side_effect = [b'{"ok"', b':true}', b""]
+        response.json.return_value = {"ok": False}
+        with patch.object(sources.requests, "Session") as factory, \
+             patch.object(sources.requests, "request", return_value=response):
+            session = factory.return_value.__enter__.return_value
+            session.request.return_value = response
+            self.assertEqual(sources.provider_json("https://provider.example/"), {"ok": True})
+
+    def test_provider_body_read_checks_elapsed_deadline(self):
+        response = MagicMock(status_code=200, headers={"Content-Type": "application/json"})
+        response.__enter__.return_value = response
+        response.iter_content.return_value = [b'{"ok":true}']
+        elapsed = [0.0]
+        def drip(*args, **kwargs):
+            elapsed[0] += 3
+            return b"x"
+        response.raw.read1.side_effect = drip
+        with patch.object(sources.requests, "Session") as factory, patch("time.monotonic", side_effect=lambda: elapsed[0]):
+            factory.return_value.__enter__.return_value.request.return_value = response
+            with self.assertRaisesRegex(ValueError, "retrieval limits"):
+                sources.provider_json("https://provider.example/", deadline=2)
+
     def test_threat_match_is_reported(self):
         with patch.dict("os.environ", {"WEB_RISK_API_KEY": "k"}), \
                 patch.object(sources, "provider_json", return_value={"threat": {"threatTypes": ["MALWARE", "X"]}}):
