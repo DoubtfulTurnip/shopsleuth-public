@@ -15,7 +15,7 @@ from .confirmation import required as confirmation_required
 from .policy import LOGIN_DEFAULT, LOGIN_FIELD, release, semantic_version
 from .db import QueueFull, connection, deployment_health, enqueue, get_job, initialise
 from .fetch import UnsafeURL, normalise
-from .settings import InvalidSettings, RevisionConflict, SettingsUnavailable, app_policy, read_settings, save_settings
+from .settings import InvalidSettings, RevisionConflict, SettingsUnavailable, app_policy, read_settings, save_settings, worker_settings, evidence_scope
 
 
 ADMIN_AGE = 20 * 60
@@ -334,9 +334,12 @@ def create_app(settings=None):
             url = normalise(raw.strip(), app.config["BLOCKED_SUFFIXES"])
             limits = app_policy(database, app.config["SHOPSLEUTH_SETTINGS_KEY"])
             context = community.prepare(app.config["SECRET_KEY"], session["owner"], url, body)
+            key = app.config["SHOPSLEUTH_SETTINGS_KEY"]
+            revision, snapshot = worker_settings(database, key, owner=session["owner"])
+            scope = evidence_scope(key, revision, snapshot, app.config["BLOCKED_SUFFIXES"], session["owner"])
             job_id = enqueue(database, session["owner"], url, max_active_jobs=limits["max_active_jobs"],
                              jobs_per_hour=limits["jobs_per_hour"], context=context,
-                             community_candidate=community.candidate_allowed(url, body))
+                             community_candidate=community.candidate_allowed(url, body), evidence_scope=scope)
         except UnsafeURL as error:
             return jsonify(error=str(error)), 400
         except QueueFull:

@@ -238,6 +238,91 @@ class AdminSettingsTests(unittest.TestCase):
             self.assertEqual(investigate.call_args.kwargs["settings"], {"BRAVE_SEARCH_API_KEY": FIXTURE_TOKEN})
             self.assertEqual(db.get_job(self.database, "requester-two", second)["status"], "done")
 
+    def test_environment_change_invalidates_same_owner_completed_job(self):
+        from shopsleuth import worker
+        self.login(["users", "admins"])
+        url = "https://shop.example/product"
+        report = {"evidence": [{"source": "fixture"}]}
+        with patch.dict("os.environ", {}, clear=True), \
+             patch.object(worker.Config, "DATABASE", self.database), \
+             patch.object(worker.Config, "SHOPSLEUTH_SETTINGS_KEY", self.key), \
+             patch.object(worker.Config, "BLOCKED_SUFFIXES", self.app.config["BLOCKED_SUFFIXES"]), \
+             patch.object(worker, "investigate", return_value=report) as investigate:
+            first = self.client.post("/api/jobs", json={"url": url}, headers=self.csrf).json["id"]
+            with patch.object(worker, "claim", side_effect=[db.claim(self.database), StopIteration]):
+                with self.assertRaises(StopIteration):
+                    worker.run()
+            self.assertEqual(self.client.post("/api/jobs", json={"url": url}, headers=self.csrf).json["id"], first)
+            with patch.dict("os.environ", {"SHOPSLEUTH_BRAVE_ENABLED": "1", "BRAVE_SEARCH_API_KEY": FIXTURE_TOKEN}):
+                self.assertEqual(self.read().json["revision"], 0)
+                second = self.client.post("/api/jobs", json={"url": url}, headers=self.csrf).json["id"]
+                self.assertNotEqual(first, second)
+                with patch.object(worker, "claim", side_effect=[db.claim(self.database), StopIteration]):
+                    with self.assertRaises(StopIteration):
+                        worker.run()
+                self.assertEqual(investigate.call_args.kwargs["settings"], {"BRAVE_SEARCH_API_KEY": FIXTURE_TOKEN})
+                self.assertEqual(self.client.post("/api/jobs", json={"url": url}, headers=self.csrf).json["id"], second)
+
+    def test_environment_change_invalidates_shared_cached_evidence(self):
+        from shopsleuth import worker
+        url = "https://shop.example/product"
+        report = {"evidence": [{"source": "fixture"}]}
+        with patch.dict("os.environ", {"SHOPSLEUTH_BRAVE_ENABLED": "1", "BRAVE_SEARCH_API_KEY": FIXTURE_TOKEN}, clear=True), \
+             patch.object(worker.Config, "DATABASE", self.database), \
+             patch.object(worker.Config, "SHOPSLEUTH_SETTINGS_KEY", self.key), \
+             patch.object(worker, "investigate", return_value=report) as investigate:
+            db.enqueue(self.database, "owner-one", url)
+            with patch.object(worker, "claim", side_effect=[db.claim(self.database), StopIteration]):
+                with self.assertRaises(StopIteration):
+                    worker.run()
+            self.assertEqual(investigate.call_count, 1)
+            db.enqueue(self.database, "owner-two", url)
+            with patch.object(worker, "claim", side_effect=[db.claim(self.database), StopIteration]):
+                with self.assertRaises(StopIteration):
+                    worker.run()
+            self.assertEqual(investigate.call_count, 1)
+            with patch.dict("os.environ", {"BRAVE_SEARCH_API_KEY": "different-fixture-key"}):
+                db.enqueue(self.database, "owner-three", url)
+                with patch.object(worker, "claim", side_effect=[db.claim(self.database), StopIteration]):
+                    with self.assertRaises(StopIteration):
+                        worker.run()
+                self.assertEqual(investigate.call_count, 2)
+                self.assertEqual(investigate.call_args.kwargs["settings"], {"BRAVE_SEARCH_API_KEY": "different-fixture-key"})
+            with db.connection(self.database) as con:
+                stored = repr([tuple(row) for row in con.execute("SELECT * FROM evidence_cache")]) + repr([tuple(row) for row in con.execute("SELECT * FROM job_evidence_scope")])
+            self.assertNotIn(FIXTURE_TOKEN, stored)
+            self.assertNotIn("different-fixture-key", stored)
+
+    def test_evidence_scope_includes_renderer_order_network_policy_and_personal_owner(self):
+        from shopsleuth.settings import evidence_scope
+        layers = {"firecrawl": {"endpoint": "http://10.9.8.7:3000", "secret": FIXTURE_TOKEN},
+                  "browserless": {"endpoint": "http://10.9.8.8:3000", "secret": "fixture-browser-key"}}
+        active = {"fetch_tools": layers}
+        scope = evidence_scope(self.key, 0, active, (), "first")
+        self.assertEqual(scope, evidence_scope(self.key, 0, active, (), "second"))
+        self.assertNotEqual(scope, evidence_scope(self.key, 0, {"fetch_tools": dict(reversed(list(layers.items())))}, (), "first"))
+        self.assertNotEqual(scope, evidence_scope(self.key, 0, active, ("internal.example",), "first"))
+        self.assertNotEqual(scope, evidence_scope(self.key, 1, active, (), "first"))
+        self.assertNotEqual(scope, evidence_scope(Fernet.generate_key().decode(), 0, active, (), "first"))
+        personal = active | {"personal_profile": True}
+        self.assertNotEqual(evidence_scope(self.key, 0, personal, (), "first"),
+                            evidence_scope(self.key, 0, personal, (), "second"))
+        self.assertEqual(len(scope), 64)
+        self.assertNotIn(FIXTURE_TOKEN, scope)
+        self.assertIsNone(evidence_scope("", None, {}, (), "first"))
+
+    def test_previous_version_scope_less_report_cannot_be_reused_by_web_api(self):
+        self.login(["users", "admins"])
+        owner = json.dumps([ISSUER, "user-1"])
+        url = "https://shop.example/legacy"
+        first = db.enqueue(self.database, owner, url)
+        db.claim(self.database)
+        db.finish(self.database, first, {"evidence": ["legacy"]})
+        second = self.client.post("/api/jobs", json={"url": url}, headers=self.csrf)
+        self.assertEqual(second.status_code, 202)
+        self.assertNotEqual(second.json["id"], first)
+        self.assertEqual(db.get_job(self.database, owner, first)["status"], "done")
+
     def test_explicit_empty_snapshot_prevents_optional_network_calls(self):
         from shopsleuth import sources
         with patch.dict("os.environ", {name: FIXTURE_TOKEN for name in (
