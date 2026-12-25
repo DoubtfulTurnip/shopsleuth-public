@@ -1,5 +1,6 @@
 """Validated, encrypted runtime settings. Deployment trust never enters this store."""
 import json
+import hmac
 import os
 import re
 import time
@@ -485,3 +486,25 @@ def worker_settings(path, key, owner=None):
             if name == "openrouter":
                 active.update({env: model_field(field, config)[0] for field, env in OPENROUTER_FIELDS.items()})
     return revision, active
+
+
+def evidence_scope(key, revision, settings, blocked_suffixes, owner):
+    """Opaque scope of the actual investigation policy, not a secret hash to log.
+
+    Include the ordered renderer tiers because dict key sorting otherwise
+    makes different retry policies look identical. Use a keyed, purpose-
+    separated HMAC rather than storing credentials or raw credential digests.
+    An unavailable encryption key/snapshot disables completed-result reuse.
+    """
+    if revision is None:
+        return None
+    document = {
+        "revision": revision,
+        "settings": settings,
+        "renderer_order": list(settings.get("fetch_tools", {})),
+        "blocked_suffixes": sorted(set(blocked_suffixes)),
+        "release": policy.release(),
+        "personal_owner": owner if settings.get("personal_profile") else None,
+    }
+    payload = json.dumps(document, sort_keys=True, separators=(",", ":")).encode()
+    return hmac.digest(key.encode(), b"shopsleuth:evidence-scope:v1\0" + payload, "sha256").hex()

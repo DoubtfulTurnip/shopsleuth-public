@@ -113,6 +113,8 @@ def render(name, config, url, blocked, reserve):
         data = bytearray()
         while time.monotonic() < deadline and len(data) <= READ_LIMIT:
             chunk = response.read1(min(16384, READ_LIMIT + 1 - len(data)), decode_content=False)
+            if time.monotonic() >= deadline:
+                raise RenderingUnavailable
             if not chunk:
                 break
             data.extend(chunk)
