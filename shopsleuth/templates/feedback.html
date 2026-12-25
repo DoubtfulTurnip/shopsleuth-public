@@ -15,10 +15,10 @@
 <body>
 <a class="skip-link" href="#main">Skip to content</a>
 <header class="topbar"><div class="shell topbar-inner">
-  <a class="brand" href="{{ url_for('index') }}"><img src="{{ url_for('static', filename='mark.svg') }}" alt="" width="32" height="32">ShopSleuth</a>
-  <nav aria-label="Workspace and appearance"><a class="button nav-action" href="{{ url_for('admin_page' if admin else 'index') }}">{{ 'Back to Admin' if admin else 'Link checker' }}</a>
-    {% if admin %}<a class="button nav-action" href="{{ url_for('feedback_page') }}">My feedback</a>{% elif is_admin %}<a class="button nav-action" href="{{ url_for('feedback_admin') }}">Admin reports</a>{% endif %}
-    {% include 'theme_toggle.html' %}
+  {% include 'site_brand.html' %}
+  <div class="topbar-tools">{% if admin %}{% include 'feedback_link.html' %}{% endif %}{% include 'theme_toggle.html' %}</div>
+  <nav class="workspace-nav" aria-label="Workspace"><a class="button nav-action" href="{{ url_for('admin_page' if admin else 'index') }}">{{ 'Back to Admin' if admin else 'Link checker' }}</a>
+    {% if not admin and is_admin %}<a class="button nav-action" href="{{ url_for('feedback_admin') }}">Admin reports</a>{% endif %}
   </nav>
 </div></header>
 <main id="main" class="shell workspace">

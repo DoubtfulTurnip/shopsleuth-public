@@ -3,9 +3,9 @@
 .feedback-row { display: grid; gap: 1rem; }
 .feedback-row h3 { margin-block: .65rem .35rem; }
 .feedback-meta, .feedback-filters { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
-.feedback-badge { background: var(--panel); border: 1px solid var(--line); padding: .2rem .55rem; border-radius: 1rem; font-size: .85rem; }
+.feedback-badge { background: var(--panel); border: 1px solid var(--line); padding: .18rem .45rem; border-radius: 3px; font-size: .85rem; }
 .feedback-text { white-space: pre-wrap; overflow-wrap: anywhere; }
-.feedback-row textarea, .feedback-form textarea { display: block; width: 100%; min-width: 0; box-sizing: border-box; background: var(--field); color: var(--ink); border: 1px solid var(--field-border); border-radius: .55rem; padding: .65rem .8rem; font: inherit; resize: vertical; }
+.feedback-row textarea, .feedback-form textarea { display: block; width: 100%; min-width: 0; box-sizing: border-box; background: var(--field); color: var(--ink); border: 1px solid var(--field-border); border-radius: var(--control); padding: .65rem .8rem; font: inherit; resize: vertical; }
 .feedback-row select, .feedback-form select { margin-bottom: .5rem; }
 .feedback-resolution { border-top: 1px solid var(--line); padding-top: .5rem; }
 .feedback-resolution button, .feedback-form button { margin-top: .8rem; }

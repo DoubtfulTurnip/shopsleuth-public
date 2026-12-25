@@ -2,10 +2,10 @@
 .check-context summary {
   display: list-item;
   border: 1px solid var(--line);
-  border-radius: .55rem;
+  border-radius: var(--control);
   padding: .65rem .8rem;
   line-height: 1.35;
-  background: var(--panel);
+  background: var(--surface);
 }
 .check-context summary:hover { border-color: var(--field-border); }
 .context-summary-title { font-weight: 720; }
@@ -24,7 +24,7 @@
   padding: .55rem .65rem;
   margin: 0;
   border: 1px solid var(--field-border);
-  border-radius: .6rem;
+  border-radius: var(--control);
   background: var(--field);
   font-size: .86rem;
   font-weight: 600;

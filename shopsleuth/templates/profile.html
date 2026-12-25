@@ -5,27 +5,30 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="csrf-token" content="{{ csrf }}">
   <title>Your profile · ShopSleuth</title>
-  <meta name="color-scheme" content="dark light">
+  <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='mark.svg') }}"><meta name="color-scheme" content="dark light">
   <script src="{{ url_for('static', filename='theme.js') }}"></script>
   <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
   <script src="{{ url_for('static', filename='confirm.js') }}" defer></script>
   <script src="{{ url_for('static', filename='profile.js') }}" defer></script>
 </head>
 <body>
+  <a class="skip-link" href="#main">Skip to content</a>
   <header class="topbar">
     <div class="shell topbar-inner">
-      <a href="{{ url_for('index') }}" class="brand"><img src="{{ url_for('static', filename='mark.svg') }}" alt="" width="32" height="32">ShopSleuth</a>
-      <nav aria-label="Account and appearance"><a class="button nav-action" href="{{ url_for('index') }}">Home</a>{% include 'theme_toggle.html' %}</nav>
+      {% include 'site_brand.html' %}
+      <div class="topbar-tools">{% include 'feedback_link.html' %}{% include 'theme_toggle.html' %}</div>
+      <nav class="workspace-nav" aria-label="Account"><a class="button nav-action" href="{{ url_for('index') }}">Home</a></nav>
     </div>
   </header>
-  <main id="main" class="shell report">
-    <h1>Your profile</h1>
-    <section class="integration-settings">
+  <main id="main" class="shell workspace profile-workspace">
+    <header class="admin-intro"><p class="section-label">Your account</p><h1>Your profile</h1><p>Manage your own credentials and community statistics preferences.</p></header>
+    <div class="profile-summary">
+    <section class="report integration-settings">
       <h2>Account</h2>
       <p id="profile-identity">Signed in with single sign-on.</p>
       <p>Identity and account access are managed by your sign-in provider.</p>
     </section>
-    <section class="integration-settings" aria-labelledby="statistics-heading">
+    <section class="report integration-settings" aria-labelledby="statistics-heading">
       <h2 id="statistics-heading">Community statistics</h2>
       <p>Contribute anonymous aggregate usage statistics only for clearly ordinary products identified automatically from public retailer evidence. Sensitive and uncertain checks are excluded. You can turn this off at any time to remove your retained contributions, including earlier activity, from shared totals.</p>
       <form id="statistics-form">
@@ -34,7 +37,8 @@
       </form>
       <p id="statistics-status" role="status" aria-live="polite">Loading preference…</p>
     </section>
-    <section aria-labelledby="api-heading">
+    </div>
+    <section class="admin-section" aria-labelledby="api-heading">
       <h2 id="api-heading">Your API keys</h2>
       <p>Personal credentials replace the global credential for your investigations only. They are encrypted and never displayed. Providers, endpoints and limits remain controlled by the administrator. Removing a personal key restores the global default. Your key is not used for a provider that is disabled or skipped by the service.</p>
       <p id="profile-status" role="status" aria-live="polite">Loading…</p>

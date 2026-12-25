@@ -15,8 +15,9 @@
 <body>
 <a class="skip-link" href="#main">Skip to content</a>
 <header class="topbar"><div class="shell topbar-inner">
-  <a class="brand" href="{{ url_for('index') }}"><img src="{{ url_for('static', filename='mark.svg') }}" alt="" width="32" height="32">ShopSleuth</a>
-  <nav aria-label="Workspace and appearance"><a class="button nav-action" href="{{ url_for('admin_page') }}">Back to Admin</a>{% include 'theme_toggle.html' %}</nav>
+  {% include 'site_brand.html' %}
+  <div class="topbar-tools">{% include 'feedback_link.html' %}{% include 'theme_toggle.html' %}</div>
+  <nav class="workspace-nav" aria-label="Workspace"><a class="button nav-action" href="{{ url_for('admin_page') }}">Back to Admin</a></nav>
 </div></header>
 <main id="main" class="shell workspace">
   <header class="admin-intro"><h1>Users and sign-in</h1>

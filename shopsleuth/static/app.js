@@ -24,17 +24,21 @@ function showProgress(state, title, detail, hostname) {
   if (state === "done") {
     const link = append(content, "a", "View report", "report-jump");
     link.href = "#headline";
+    link.addEventListener("click", () => document.querySelector("#headline")?.focus({preventScroll: true}));
   }
   status.replaceChildren(content);
 }
 
 function showReport(result, context) {
   report.replaceChildren();
+  report.dataset.outcome = result.recommendation === "Avoid" ? "avoid" : "limited";
   const summary = append(report, "div", "", "report-summary");
+  const meta = append(summary, "div", "", "report-meta");
+  append(meta, "p", "Investigation report", "section-label");
+  append(meta, "span", "Confidence: " + result.confidence, "confidence");
   const headline = append(summary, "h2", result.recommendation);
   headline.id = "headline";
   headline.tabIndex = -1;
-  append(summary, "p", "Confidence: " + result.confidence, "confidence");
   append(summary, "p", result.summary);
   if (context && (context.source && context.source !== "Not specified" || context.notes)) {
     const privateContext = append(summary, "section", "", "private-context");
@@ -54,12 +58,25 @@ function showReport(result, context) {
   if (!result.evidence.length) append(evidence, "p", "No evidence was available.");
   for (const item of result.evidence) {
     const block = append(evidence, "article", "", "evidence");
-    const link = append(block, "a", item.source);
-    link.href = item.url;
-    link.rel = "noreferrer";
-    const facts = append(block, "ul");
+    const heading = append(block, "div", "", "evidence-heading");
+    append(heading, "span", item.id, "evidence-id");
+    // Even a malformed upstream evidence record must never become an unsafe link.
+    let target;
+    try {
+      const candidate = new URL(item.url);
+      if (["http:", "https:"].includes(candidate.protocol) && !candidate.username && !candidate.password) target = candidate;
+    } catch {
+      // The source label remains readable without a navigable URL.
+    }
+    if (target) {
+      const link = append(heading, "a", item.source);
+      link.href = target.href;
+      link.rel = "noreferrer";
+      append(block, "span", target.hostname, "evidence-origin");
+    } else append(heading, "strong", item.source);
+    const facts = append(block, "ul", "", "evidence-list");
     for (const fact of item.facts) append(facts, "li", fact);
-    append(block, "small", item.id + " · Checked " + new Date(item.checked).toLocaleString("en-NZ"));
+    append(block, "small", "Checked " + new Date(item.checked).toLocaleString("en-NZ"));
   }
   const limitations = append(grid, "section", "", "report-limits");
   append(limitations, "h3", "What could not be checked");

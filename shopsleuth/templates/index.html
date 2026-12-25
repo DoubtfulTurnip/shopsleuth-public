@@ -4,7 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="csrf-token" content="{{ csrf }}">
-  <title>ShopSleuth</title>
+  <title>ShopSleuth | Link checker</title>
+  <meta name="description" content="Check a public retailer or product link, review the available evidence and see what remains uncertain.">
   <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='mark.svg') }}">
   <meta name="color-scheme" content="dark light">
   <script src="{{ url_for('static', filename='theme.js') }}"></script>
@@ -16,23 +17,32 @@
   <a class="skip-link" href="#main">Skip to content</a>
   <header class="topbar">
     <div class="shell topbar-inner">
-      <a href="{{ url_for('index') }}" class="brand"><img src="{{ url_for('static', filename='mark.svg') }}" alt="" width="32" height="32">ShopSleuth</a>
-      <nav aria-label="Account and appearance">
-        {% if is_admin %}<a class="button nav-action" href="{{ url_for('admin_page') }}">Admin settings</a>{% endif %}
-        {% if signed_in %}<a class="button nav-action" href="{{ url_for('profile_page') }}">Profile</a><a class="button nav-action" href="{{ url_for('feedback_page') }}">Feedback</a><button id="logout" class="secondary" type="button">Sign out</button>{% endif %}
+      {% include 'site_brand.html' %}
+      <div class="topbar-tools">
+        {% if signed_in %}{% include 'feedback_link.html' %}{% endif %}
         {% include 'theme_toggle.html' %}
-      </nav>
-    </div>
-  </header>
-  <main class="market-workspace" id="main">
-    <section class="hero" aria-labelledby="page-title">
-      <div class="shell hero-inner">
-      <div class="intro">
-        <h1 id="page-title">Check before <span>you buy.</span></h1>
-        <p>Paste a retailer or product link to see what the available sources can tell you.</p>
       </div>
       {% if signed_in %}
-      <div class="checker">
+      <nav class="workspace-nav" aria-label="Account and administration">
+        {% if is_admin %}<a class="button nav-action" href="{{ url_for('admin_page') }}">Admin settings</a>{% endif %}
+        <a class="button nav-action" href="{{ url_for('profile_page') }}">Profile</a>
+        <button id="logout" class="secondary nav-action" type="button">Sign out</button>
+      </nav>
+      {% endif %}
+    </div>
+  </header>
+  <main class="shell inspection-desk" id="main">
+    <header class="desk-heading">
+      <p class="section-label">Link checker</p>
+      <h1 id="page-title">Check the shop<br class="desktop-break"> before you buy.</h1>
+      <p>Paste a retailer or product link to gather available evidence, see the source of each finding, and understand what is still uncertain.</p>
+    </header>
+    {% if signed_in %}
+    <section class="checker" aria-labelledby="checker-title">
+      <div class="checker-heading">
+        <h2 id="checker-title">New investigation</h2>
+        <span class="quiet-label">Public links only</span>
+      </div>
         <form id="investigate">
           <label for="url">Website or product URL</label>
           <div class="field">
@@ -65,17 +75,29 @@
           <span class="state-mark" aria-hidden="true"></span>
           <div id="status" role="status" aria-live="polite" aria-atomic="true"></div>
         </div>
-      </div>
-      {% else %}
-      <div class="checker signin">
-        <p>Ready to look up a link?</p>
-        <a class="button" href="{{ url_for('login') }}">{{ login_button_text }}</a>
-      </div>
-      {% endif %}
-      </div>
     </section>
+    {% else %}
+    <section class="checker signin" aria-labelledby="checker-title">
+      <div>
+        <p class="section-label">Private workspace</p>
+        <h2 id="checker-title">Sign in to check a link</h2>
+        <p>Keep your investigations and optional notes with your own account.</p>
+      </div>
+      <a class="button" href="{{ url_for('login') }}">{{ login_button_text }}</a>
+    </section>
+    {% endif %}
+    <section id="report" class="report investigation-report" aria-labelledby="headline" hidden></section>
+    <aside class="desk-guide" aria-labelledby="guide-title">
+      <p class="section-label">What happens next</p>
+      <h2 id="guide-title">Evidence, not a verdict.</h2>
+      <ol class="guide-steps">
+        <li><span class="step-number" aria-hidden="true">01</span><div><strong>Paste a public link</strong><p>Use a retailer or product page, not a checkout or account link.</p></div></li>
+        <li><span class="step-number" aria-hidden="true">02</span><div><strong>Check available sources</strong><p>ShopSleuth gathers retailer details and enabled independent references.</p></div></li>
+        <li><span class="step-number" aria-hidden="true">03</span><div><strong>Review the findings</strong><p>Read the evidence and its limits. A check cannot guarantee a shop is safe.</p></div></li>
+      </ol>
+    </aside>
     {% if signed_in %}
-    <section class="shell community-stats" aria-labelledby="community-title">
+    <section class="community-stats" aria-labelledby="community-title">
       <div class="community-heading">
         <div><h2 id="community-title">Community statistics</h2><p class="field-help">Anonymous, rounded figures from the last six complete days (UTC).</p></div>
       </div>
@@ -87,10 +109,10 @@
       {% else %}
       <p class="stats-empty">Not enough eligible activity to show statistics privately yet.</p>
       {% endif %}
-      <p class="field-help">Sensitive, uncertain and unclassified checks are excluded automatically. No product, source, link, notes or individual activity is displayed. Change participation in your profile.</p>
+      <p class="field-help">Sensitive, uncertain and unclassified checks are excluded automatically. No product, source, link, notes or individual activity is displayed.</p>
+      <a class="button secondary stats-preference" href="{{ url_for('profile_page') }}">Manage statistics participation</a>
     </section>
     {% endif %}
-    <section id="report" class="shell report investigation-report" aria-labelledby="headline" hidden></section>
   </main>
 </body>
 </html>

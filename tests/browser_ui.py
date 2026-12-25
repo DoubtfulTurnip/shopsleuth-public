@@ -19,7 +19,8 @@ from shopsleuth.web import create_app
 
 SID = "s" * 43
 CSRF = "ui-test-token"
-URL = "https://www.jbhifi.co.nz/products/breville-nespresso-creatista-plus-coffee-machine-sea-salt"
+MEMBER_SID = "m" * 43
+URL = "https://shop.example.com/products/desk-lamp"
 REPORT = {"recommendation": "Insufficient information", "confidence": "Low",
           "summary": "The retailer's stock could not be verified.", "ai_explanation": None,
           "evidence": [{"source": "Independent search reference",
@@ -36,11 +37,29 @@ def exercise(browser, base, width, height, output):
     page.on("pageerror", lambda error: failures.append(str(error)))
     page.goto(base)
     expect(page.get_by_role("link", name="Sign in with Authentik")).to_be_visible()
+    expect(page.get_by_role("link", name="Feedback", exact=True)).to_have_count(0)
+    assert page.evaluate("document.documentElement.scrollWidth === window.innerWidth")
+    def contrast():
+        ratios = page.evaluate("""() => {
+            const styles = getComputedStyle(document.documentElement);
+            const rgb = name => styles.getPropertyValue(name).trim().slice(1).match(/../g).map(v => parseInt(v, 16) / 255);
+            const lum = name => rgb(name).map(v => v <= .04045 ? v/12.92 : ((v + .055)/1.055)**2.4)
+                .reduce((sum, v, i) => sum + v * [.2126,.7152,.0722][i],0);
+            const pairs = [['--ink','--canvas'],['--muted','--canvas'],['--ink','--surface'],
+              ['--muted','--surface'],['--muted','--panel'],['--muted','--field'],['--link','--panel'],
+              ['--action-ink','--action'],['--action-ink','--action-hover'],['--failure-dot','--failure']];
+            return pairs.map(([a,b]) => [a,b,(Math.max(lum(a),lum(b))+.05)/(Math.min(lum(a),lum(b))+.05)]);
+        }""")
+        assert all(ratio >= 4.5 for _, _, ratio in ratios), ratios
+    contrast()
+    if output:
+        page.screenshot(path=str(output / f"signedout-{width}.png"), full_page=True, animations="disabled")
     def scheme():
         return page.evaluate("getComputedStyle(document.documentElement).colorScheme")
     assert scheme() == "dark", "Dark mode must be the default"
     page.get_by_role("button", name="Use light theme").click()
     assert scheme() == "light"
+    contrast()
     page.reload()
     assert scheme() == "light"
     page.get_by_role("button", name="Use dark theme").click()
@@ -53,6 +72,14 @@ def exercise(browser, base, width, height, output):
     action = page.get_by_role("button", name="Check this link")
     expect(field).to_be_visible()
     expect(action).to_be_visible()
+    feedback = page.get_by_role("link", name="Feedback", exact=True)
+    expect(feedback).to_be_visible()
+    assert feedback.bounding_box()["height"] >= 44
+    assert feedback.bounding_box()["width"] >= 44
+    expect(feedback).to_have_attribute("href", "/feedback")
+    assert feedback.bounding_box()["y"] + feedback.bounding_box()["height"] <= field.bounding_box()["y"]
+    if output:
+        page.screenshot(path=str(output / f"home-{width}.png"), full_page=True, animations="disabled")
     field_rect, action_rect = field.bounding_box(), action.bounding_box()
     if width < 700:
         assert action_rect["y"] > field_rect["y"]
@@ -71,7 +98,7 @@ def exercise(browser, base, width, height, output):
     page.route("**/api/jobs/local-preview", lambda route: route.fulfill(json=next(states)))
     action.click()
     expect(page.get_by_role("status")).to_contain_text("Queued")
-    expect(page.get_by_role("status")).to_contain_text("www.jbhifi.co.nz")
+    expect(page.get_by_role("status")).to_contain_text("shop.example.com")
     expect(action).to_be_disabled()
     expect(field).not_to_be_editable()
     if output:
@@ -81,6 +108,9 @@ def exercise(browser, base, width, height, output):
     expect(page.get_by_role("link", name="View report")).to_have_attribute("href", "#headline")
     expect(page.get_by_text("Insufficient information", exact=True)).to_be_visible()
     expect(page.get_by_text("The retailer rate limited this request (HTTP 429).")).to_be_visible()
+    assert page.locator("#report").bounding_box()["y"] < page.locator(".community-stats").bounding_box()["y"]
+    page.get_by_role("link", name="View report").click()
+    expect(page.locator("#headline")).to_be_focused()
     expect(action).to_be_enabled()
     assert posted == [{"url": URL}]
     assert page.evaluate("document.documentElement.scrollWidth === window.innerWidth")
@@ -160,7 +190,10 @@ def exercise(browser, base, width, height, output):
     expect(page.get_by_role("heading", name="Your API keys")).to_be_visible()
     expect(page.get_by_role("heading", name="Brave Search")).to_be_visible()
     assert page.evaluate("document.documentElement.scrollWidth === window.innerWidth")
-    page.goto(base + "/feedback")
+    page.get_by_role("link", name="Feedback", exact=True).click()
+    expect(page.get_by_role("heading", name="Feedback", exact=True)).to_be_visible()
+    if output:
+        page.screenshot(path=str(output / f"feedback-{width}.png"), full_page=True, animations="disabled")
     page.get_by_label("Summary").fill("Synthetic feedback " + str(width))
     page.get_by_label("Description").fill("Fixture only.")
     page.get_by_role("button", name="Send feedback").click()
@@ -183,6 +216,7 @@ def exercise(browser, base, width, height, output):
     assert page.evaluate("document.documentElement.scrollWidth === window.innerWidth")
     page.goto(base + "/admin/settings")
     expect(page.get_by_role("heading", name="Admin settings", exact=True)).to_be_visible()
+    expect(page.get_by_role("link", name="Feedback", exact=True)).to_be_visible()
     settings_nav = page.get_by_role("navigation", name="Settings sections")
     appearance = settings_nav.get_by_role("link", name="Appearance")
     fetch_tools = settings_nav.get_by_role("link", name="Retailer fetch tools")
@@ -342,6 +376,50 @@ def exercise(browser, base, width, height, output):
     print(f"Passed investigation and admin UI at {width} × {height}")
 
 
+def member_preview(browser, base, output):
+    context = browser.new_context(ignore_https_errors=True, viewport={"width": 1440, "height": 900})
+    context.add_cookies([{"name": "__Host-shopsleuth", "value": MEMBER_SID, "url": base, "secure": True}])
+    page = context.new_page()
+    page.goto(base)
+    expect(page.get_by_role("link", name="Feedback", exact=True)).to_be_visible()
+    expect(page.get_by_role("link", name="Admin settings", exact=True)).to_have_count(0)
+    assert page.request.get(base + "/api/admin/settings").status == 403
+    report = {
+        "recommendation": "Insufficient information", "confidence": "Low",
+        "summary": "The retailer supplied product details, but independent verification is incomplete.",
+        "ai_explanation": None,
+        "evidence": [
+            {"source": "Retailer website", "url": URL, "facts": [
+                "Retailer-supplied product information: Desk lamp · NZD 49.00 · in stock",
+                "Listed prices and availability were not verified at checkout."
+            ], "id": "E1", "checked": "2026-12-21T00:00:00Z"},
+            {"source": "Search reference", "url": "https://example.com/reviews/desk-lamp",
+             "facts": ["Search result only. The underlying claim has not been verified."],
+             "id": "E2", "checked": "2026-12-21T00:00:00Z"},
+        ],
+        "limitations": [
+            "Independent business registration and verified alternative listings are not yet connected.",
+            "Threat intelligence was not checked for this URL."
+        ]
+    }
+    page.locator("#url").fill(URL)
+    page.route("**/api/jobs", lambda route: route.fulfill(status=202, json={"id": "synthetic-preview"}))
+    page.route("**/api/jobs/synthetic-preview", lambda route: route.fulfill(json={"status": "done", "report": report}))
+    page.get_by_role("button", name="Check this link").click()
+    expect(page.get_by_text("Report ready")).to_be_visible()
+    if output:
+        page.screenshot(path=str(output / "readme-preview.png"), full_page=True, animations="disabled")
+    for width in (320, 768, 1024):
+        page.set_viewport_size({"width": width, "height": 844})
+        assert page.evaluate("document.documentElement.scrollWidth === window.innerWidth"), width
+        expect(page.get_by_role("link", name="Feedback", exact=True)).to_be_visible()
+        assert page.get_by_role("button", name="Check this link").bounding_box()["height"] >= 44
+    page.get_by_role("link", name="Feedback", exact=True).click()
+    expect(page.get_by_role("heading", name="Send feedback")).to_be_visible()
+    expect(page.get_by_role("link", name="Admin reports")).to_have_count(0)
+    context.close()
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temp:
         database = str(Path(temp) / "preview.db")
@@ -359,6 +437,8 @@ if __name__ == "__main__":
             payload = json.dumps({"owner": "fixture-user", "csrf": CSRF,
                                   "admin_group": "admins", "admin_until": int(time.time()) + 300})
             db.execute("INSERT INTO sessions VALUES (?, ?, ?)", (SID, payload, int(time.time()) + 300))
+            db.execute("INSERT INTO sessions VALUES (?, ?, ?)",
+                       (MEMBER_SID, json.dumps({"owner": "fixture-member", "csrf": CSRF}), int(time.time()) + 300))
         worker_checkin(database, "b" * 40)
         observe(database, "fixture-shopper", {"name": "Test Shopper"}, False, "s" * 40)
         server = make_server("127.0.0.1", 0, app, ssl_context="adhoc")
@@ -371,5 +451,6 @@ if __name__ == "__main__":
                 browser = p.chromium.launch(channel="msedge")
                 for viewport in [(390, 844), (1440, 900)]:
                     exercise(browser, f"https://127.0.0.1:{server.server_port}", *viewport, output)
+                member_preview(browser, f"https://127.0.0.1:{server.server_port}", output)
         finally:
             server.shutdown()
