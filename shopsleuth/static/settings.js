@@ -164,6 +164,8 @@ function show(settings) {
     if (directPicker) {
       directPicker.disabled = form.elements.model.disabled || directPicker.options.length < 2;
       directPicker.dataset.locked = directPicker.disabled ? "1" : "0";
+      form.dataset.catalogConfigured = (form.dataset.provider === "ollama" ? Boolean(provider.endpoint) : provider.credential_configured) ? "1" : "0";
+      directPicker.dispatchEvent(new Event("direct-sync"));
     }
     const probe = form.querySelector("[data-probe]");
     if (probe) {
@@ -746,25 +748,57 @@ for (const form of forms) {
       clearStalePrices();
     }
   });
-  button.addEventListener("click", async () => {
-    button.disabled = true;
-    picker.disabled = true;
+  let loading = false, pendingSync = false;
+  const model = form.elements.model;
+  async function loadModels(force = false) {
+    if (loading) { pendingSync = true; return; }
+    if (model.disabled || form.dataset.catalogConfigured !== "1") {
+      picker.replaceChildren(new Option("Save the provider configuration first", ""));
+      picker.disabled = true;
+      picker.dataset.locked = "1";
+      model.readOnly = false;
+      return;
+    }
+    loading = true;
+    button.disabled = picker.disabled = true;
+    model.readOnly = true;
+    picker.replaceChildren(new Option("Loading models", ""));
     notice.textContent = "Loading provider models.";
     try {
       const response = await fetch("/api/admin/direct-models", {
         method: "POST", headers: {"Content-Type":"application/json", "X-CSRF-Token": csrfToken},
-        body: JSON.stringify({provider: form.dataset.provider})
+        body: JSON.stringify({provider: form.dataset.provider, refresh: force})
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || "Model listing unavailable.");
+      if (pendingSync) return;
+      const present = result.models.includes(model.value);
       picker.replaceChildren(new Option("Select a listed model", ""),
         ...result.models.map(model => new Option(model, model)));
-      picker.disabled = form.elements.model.disabled || result.models.length === 0;
+      if (present) picker.value = model.value;
+      picker.disabled = model.disabled || result.models.length === 0;
       picker.dataset.locked = picker.disabled ? "1" : "0";
+      model.readOnly = result.models.length > 0 && (!model.value || present);
       notice.textContent = result.models.length
-        ? (form.dataset.provider === "ollama" ? "Select a locally installed model." : "Select a listed model or enter one manually. Check current pricing and JSON-mode compatibility before enabling.")
+        ? (form.dataset.provider === "ollama" ? "Select a locally installed model." : "Select a listed model. Check current pricing and JSON-mode compatibility before enabling.") +
+          (!model.readOnly ? " Saved model was not listed; manual entry remains available." : "")
         : "No candidate models returned. Enter a supported model manually.";
-    } catch (error) { notice.textContent = error.message; }
-    finally { button.disabled = button.dataset.locked === "1"; }
+    } catch (error) {
+      model.readOnly = false;
+      picker.replaceChildren(new Option("Model listing unavailable", ""));
+      picker.dataset.locked = "1";
+      notice.textContent = error.message;
+    } finally {
+      loading = false;
+      button.disabled = button.dataset.locked === "1";
+      if (pendingSync) { pendingSync = false; loadModels(); }
+    }
+  }
+  button.addEventListener("click", () => loadModels(true));
+  form.closest("details").addEventListener("toggle", () => {
+    if (form.closest("details").open) loadModels();
+  });
+  picker.addEventListener("direct-sync", () => {
+    if (form.closest("details").open) loadModels();
   });
 }

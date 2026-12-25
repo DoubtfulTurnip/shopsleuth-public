@@ -312,10 +312,10 @@ def create_app(settings=None):
     def admin_direct_models():
         if not has_admin_access():
             abort(403)
-        from .sources import direct_model_catalog, ollama_model_catalog
+        from .sources import synced_direct_models
         from .settings import saved_direct_ai_secret
         body = request.get_json(silent=True)
-        if not isinstance(body, dict) or set(body) != {"provider"} or body["provider"] not in ("openai", "groq", "ollama"):
+        if not isinstance(body, dict) or set(body) not in ({"provider"}, {"provider", "refresh"}) or body["provider"] not in ("openai", "groq", "ollama") or type(body.get("refresh", False)) is not bool:
             return jsonify(error="Choose a supported direct AI provider."), 400
         try:
             name = body["provider"]
@@ -326,11 +326,11 @@ def create_app(settings=None):
                 endpoint = settings["providers"]["ollama"]["endpoint"]
                 if not endpoint:
                     return jsonify(error="Configure an approved local-only Ollama endpoint first."), 400
-                return jsonify(models=ollama_model_catalog(endpoint))
+                return jsonify(models=synced_direct_models(name, endpoint, body.get("refresh", False)))
             key = saved_direct_ai_secret(database, app.config["SHOPSLEUTH_SETTINGS_KEY"], name)
             if not key:
                 return jsonify(error="Save the provider's global credential before loading models."), 400
-            return jsonify(models=direct_model_catalog(name, key))
+            return jsonify(models=synced_direct_models(name, key, body.get("refresh", False)))
         except (SettingsUnavailable, sqlite3.Error):
             return jsonify(error="Encrypted settings are unavailable."), 503
         except Exception:

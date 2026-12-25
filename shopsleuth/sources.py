@@ -1,5 +1,9 @@
 """Optional evidence sources. Provider secrets never reach the browser."""
 import json
+import hashlib
+import hmac
+import secrets
+from collections import OrderedDict
 import math
 import os
 import re
@@ -277,3 +281,40 @@ def direct_model_catalog(name, key):
             continue
         names.add(identifier)
     return sorted(names)[:250]
+
+
+# Process-local, bounded metadata cache. An ephemeral HMAC partitions saved credentials
+# without retaining the secret or a reusable fingerprint. The endpoint identity
+# partitions locally approved Ollama servers; raw responses are never cached.
+_direct_cache = OrderedDict()
+_direct_cache_lock = Lock()
+_direct_cache_salt = secrets.token_bytes(32)
+
+
+def synced_direct_models(name, credential_or_endpoint, refresh=False):
+    if name not in ("openai", "groq", "ollama") or not credential_or_endpoint:
+        return []
+    if name == "ollama" and credential_or_endpoint != ollama.endpoint(credential_or_endpoint):
+        return []
+    digest = hmac.digest(_direct_cache_salt, credential_or_endpoint.encode(), hashlib.sha256)
+    scope = (name, digest)
+    with _direct_cache_lock:
+        now = time.monotonic()
+        cached = _direct_cache.get(scope)
+        if cached:
+            models, timestamp, attempted = cached
+            if models is not None and (
+                (not refresh and now - timestamp < MODEL_CATALOG_TTL)
+                or (refresh and now - timestamp < MODEL_CATALOG_REFRESH_MIN)
+            ):
+                _direct_cache.move_to_end(scope)
+                return list(models)
+            if now - attempted < MODEL_CATALOG_REFRESH_MIN:
+                raise ValueError("Provider model listing temporarily limited.")
+        _direct_cache[scope] = (None, 0, now)
+        _direct_cache.move_to_end(scope)
+        while len(_direct_cache) > 16:
+            _direct_cache.popitem(last=False)
+        models = ollama_model_catalog(credential_or_endpoint) if name == "ollama" else direct_model_catalog(name, credential_or_endpoint)
+        _direct_cache[scope] = (tuple(models), time.monotonic(), now)
+        return list(models)
