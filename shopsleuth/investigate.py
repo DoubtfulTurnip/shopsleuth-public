@@ -9,7 +9,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 from bs4 import BeautifulSoup
 
-from . import renderers, searx
+from . import domain_context, renderers, searx
 from .classification import ordinary_product
 from .redaction import redact_credentials
 from .fetch import FetchFailure, UnsafeURL, fetch
@@ -238,18 +238,25 @@ def investigate(url, blocked, *, settings=None, reserve=None, record_fetch=None,
         gaps.append("The threat intelligence provider is unavailable.")
     matched = any("verified_threat" in item.get("signals", []) for item in evidence)
     checks = []
-    with ThreadPoolExecutor(max_workers=2) as pool:
+    with ThreadPoolExecutor(max_workers=4) as pool:
         checks.append(("Independent search", pool.submit(search, url, blocked, settings=settings)))
         if matched:
             gaps.append("The retailer site was not opened because of a threat match.")
         else:
             checks.append(("Retailer website", pool.submit(site, url, blocked, settings=settings, reserve=reserve, record_fetch=record_fetch, classify=classify)))
+        for name, label in domain_context.NAMES.items():
+            if (settings or {}).get(name) is True:
+                checks.append((label, pool.submit(domain_context.lookup, name, url, blocked)))
+            else:
+                gaps.append(label + " is not enabled.")
         for label, task in checks:
             try:
                 items = task.result()
                 evidence.extend(items)
                 if label == "Independent search" and search_configured and not items:
                     gaps.append("Independent search returned no usable references.")
+                if label in domain_context.NAMES.values() and not items:
+                    gaps.append(label + " returned no usable records or was outside supported coverage.")
             except FetchFailure as exc:
                 gaps.append(label + " could not be checked: " + str(exc))
             except UnsafeURL:
