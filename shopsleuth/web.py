@@ -185,7 +185,7 @@ def create_app(settings=None):
             abort(403)
         from .renderers import probe
         document = request.get_json(silent=True)
-        if not isinstance(document, dict) or set(document) != {"provider"} or document["provider"] not in ("firecrawl", "browserless"):
+        if not isinstance(document, dict) or set(document) not in ({"provider"}, {"provider", "endpoint"}) or document["provider"] not in ("firecrawl", "browserless"):
             return jsonify(error="Choose an approved renderer."), 400
         settings = read_settings(database, app.config["SHOPSLEUTH_SETTINGS_KEY"])
         provider = document["provider"]
@@ -193,6 +193,14 @@ def create_app(settings=None):
         endpoint = record["probe_endpoint"]
         if not settings["editable"]:
             return jsonify(error="Settings are unavailable."), 503
+        from .private_endpoints import normalise as normalise_endpoint, probe_endpoint, effective
+        probe_only = record["probe_only"]
+        if "endpoint" in document and "endpoint" not in record["locked"]:
+            entered = normalise_endpoint(provider, document["endpoint"])
+            if not entered or entered != probe_endpoint(provider, entered):
+                return jsonify(error="The entered URL is not approved for a connection test. Use an exact deployment-approved private origin."), 400
+            endpoint = entered
+            probe_only = entered != effective(provider, entered)
         if not endpoint:
             if record.get("endpoint_draft") or "endpoint" in record["locked"]:
                 return jsonify(error="The saved URL is not approved for a connection test. Ask the deployment administrator to approve the exact origin and web egress."), 400
@@ -200,10 +208,15 @@ def create_app(settings=None):
         status = probe(provider, endpoint)
         if status is None:
             return jsonify(error="The saved endpoint did not respond. Check the service and the web container's network route."), 502
-        message = f"Endpoint reachable (HTTP {status}). Credentials and rendering were not tested."
-        if record["probe_only"]:
+        if provider == "firecrawl" and status != 200:
+            return jsonify(error=f"Firecrawl responded with HTTP {status}, but is not ready. Credentials and rendering were not tested."), 502
+        label = "Firecrawl readiness passed" if provider == "firecrawl" else "Endpoint reachable"
+        message = f"{label} (HTTP {status}). Credentials and rendering were not tested."
+        if probe_only:
             message += " Rendering remains disabled until network isolation is verified."
-        return jsonify(message=message, http_status=status, probe_only=record["probe_only"])
+        if "endpoint" in document and endpoint != record["probe_endpoint"]:
+            message += " Save the URL to retain it."
+        return jsonify(message=message, http_status=status, probe_only=probe_only)
 
     @app.get("/api/admin/fetch-health")
     def admin_fetch_health():

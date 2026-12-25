@@ -147,16 +147,29 @@ def probe(name, endpoint):
 
     A probe-only origin cannot be used by render(). No credentials, response
     body, redirects, retailer requests or caller-provided paths are involved.
+    Firecrawl readiness uses its current health endpoint, falling back to the
+    legacy readiness path only when the current endpoint is not found.
     """
     if not endpoint or endpoint != probe_endpoint(name, endpoint):
         return None
     pool = urllib3.PoolManager(cert_reqs="CERT_REQUIRED")
     response = None
     try:
-        response = pool.request("GET", endpoint + "/", redirect=False, retries=False,
-                                timeout=urllib3.Timeout(connect=2, read=2, total=3),
-                                preload_content=False, decode_content=False)
-        return response.status if 100 <= response.status < 600 else None
+        paths = ("/health/readiness", "/v0/health/readiness") if name == "firecrawl" else ("/",)
+        deadline = time.monotonic() + 4
+        for path in paths:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return None
+            response = pool.request("GET", endpoint + path, redirect=False, retries=False,
+                                    timeout=urllib3.Timeout(connect=min(2, remaining), read=min(2, remaining),
+                                                            total=remaining),
+                                    preload_content=False, decode_content=False)
+            status = response.status
+            if status != 404 or path == paths[-1]:
+                return status if 100 <= status < 600 else None
+            response.close()
+            response = None
     except (urllib3.exceptions.HTTPError, OSError):
         return None
     finally:

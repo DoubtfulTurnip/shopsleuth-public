@@ -388,7 +388,11 @@ for (const button of document.querySelectorAll("[data-probe]")) {
     try {
       const response = await fetch("/api/admin/renderer-probe", {
         method:"POST", headers:{"Content-Type":"application/json","X-CSRF-Token":csrfToken},
-        body:JSON.stringify({provider:button.dataset.probe})
+        body:JSON.stringify({
+          provider:button.dataset.probe,
+          ...(button.form?.elements.endpoint && !button.form.elements.endpoint.disabled &&
+            button.form.elements.endpoint.value.trim() ? {endpoint:button.form.elements.endpoint.value.trim()} : {})
+        })
       });
       const result = await response.json();
       status.textContent = response.ok ? result.message : (result.error || "Connection unavailable.");

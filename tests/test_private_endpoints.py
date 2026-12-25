@@ -53,7 +53,7 @@ class PrivateEndpointsTests(unittest.TestCase):
                 pool.return_value.request.return_value.status = 200
                 self.assertEqual(renderers.probe("firecrawl", ONE), 200)
                 args, kwargs = pool.return_value.request.call_args
-                self.assertEqual(args, ("GET", ONE + "/"))
+                self.assertEqual(args, ("GET", ONE + "/health/readiness"))
                 self.assertFalse(kwargs["redirect"])
                 self.assertFalse(kwargs["retries"])
                 self.assertFalse(kwargs["preload_content"])

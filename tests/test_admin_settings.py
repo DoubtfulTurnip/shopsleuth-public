@@ -154,6 +154,12 @@ class AdminSettingsTests(unittest.TestCase):
                 self.assertTrue(response.json["probe_only"])
                 self.assertIn("Rendering remains disabled", response.json["message"])
                 probe.assert_called_once_with("firecrawl", endpoint)
+            with patch("shopsleuth.renderers.probe", return_value=200) as probe:
+                response = self.client.post("/api/admin/renderer-probe", json={"provider":"firecrawl", "endpoint":endpoint}, headers={"X-CSRF-Token":csrf})
+                self.assertEqual(response.status_code, 200)
+                probe.assert_called_once_with("firecrawl", endpoint)
+                self.assertEqual(self.client.post("/api/admin/renderer-probe", json={"provider":"firecrawl", "endpoint":"http://10.9.8.8:3000"}, headers={"X-CSRF-Token":csrf}).status_code, 400)
+                probe.assert_called_once()
             with patch("shopsleuth.renderers.probe", return_value=None):
                 response = self.client.post("/api/admin/renderer-probe", json={"provider":"firecrawl"}, headers={"X-CSRF-Token":csrf})
                 self.assertEqual(response.status_code, 502)
