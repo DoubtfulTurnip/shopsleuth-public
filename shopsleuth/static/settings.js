@@ -171,6 +171,11 @@ function show(settings) {
       lockField(item, provider.locked[field], settings.editable, null, endpointHint);
     }
     lockAppButtons(form, settings.editable && Array.from(form.elements).some(item => item.name && !item.disabled));
+    const directPicker = form.querySelector("[data-direct-model-picker]");
+    if (directPicker) {
+      directPicker.disabled = form.elements.model.disabled || directPicker.options.length < 2;
+      directPicker.dataset.locked = directPicker.disabled ? "1" : "0";
+    }
     const probe = form.querySelector("[data-probe]");
     if (probe) {
       probe.dataset.locked = settings.editable ? "0" : "1";
@@ -239,13 +244,13 @@ for (const form of forms) {
       return;
     }
     const disabling = changes.enabled === false;
-    const switchesAI = changes.enabled === true && ["ollama", "openrouter"].includes(form.dataset.provider);
+    const switchesAI = changes.enabled === true && ["ollama", "openrouter", "openai", "groq"].includes(form.dataset.provider);
     const replacesCredential = Boolean(changes.secret && form.elements.secret?.dataset.configured === "true");
     const clearsEndpoint = changes.endpoint === "";
     if ((replacesCredential || clearsEndpoint) && !await confirmAction(replacesCredential ? "Replace credential?" : "Remove saved endpoint?",
       "The saved configuration will be overwritten.", "Confirm change")) return;
     if ((disabling || switchesAI) && !await confirmAction(disabling ? "Disable provider?" : "Switch AI provider?",
-      disabling ? "New investigations will no longer use this provider." : "Enabling this provider switches off the other AI provider.",
+      disabling ? "New investigations will no longer use this provider." : "Enabling this provider switches off the other AI providers.",
       disabling ? "Disable provider" : "Switch provider")) {
       enabled.checked = enabled.dataset.initial === "true"; return;
     }
@@ -519,5 +524,37 @@ for (const button of document.querySelectorAll("[data-probe]")) {
       status.textContent = response.ok ? result.message : (result.error || "Connection unavailable.");
     } catch (_) { status.textContent = "Connection unavailable."; }
     finally { button.disabled = false; }
+  });
+}
+
+
+for (const form of forms) {
+  const button = form.querySelector("[data-direct-models]");
+  if (!button) continue;
+  const picker = form.querySelector("[data-direct-model-picker]");
+  const notice = form.querySelector("[data-direct-model-status]");
+  picker.addEventListener("change", () => {
+    if (picker.value && !form.elements.model.disabled) form.elements.model.value = picker.value;
+  });
+  button.addEventListener("click", async () => {
+    button.disabled = true;
+    picker.disabled = true;
+    notice.textContent = "Loading provider models.";
+    try {
+      const response = await fetch("/api/admin/direct-models", {
+        method: "POST", headers: {"Content-Type":"application/json", "X-CSRF-Token": csrfToken},
+        body: JSON.stringify({provider: form.dataset.provider})
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Model listing unavailable.");
+      picker.replaceChildren(new Option("Select a listed model", ""),
+        ...result.models.map(model => new Option(model, model)));
+      picker.disabled = form.elements.model.disabled || result.models.length === 0;
+      picker.dataset.locked = picker.disabled ? "1" : "0";
+      notice.textContent = result.models.length
+        ? "Select a listed model or enter one manually. Check current pricing and JSON-mode compatibility before enabling."
+        : "No candidate models returned. Enter a supported model manually.";
+    } catch (error) { notice.textContent = error.message; }
+    finally { button.disabled = button.dataset.locked === "1"; }
   });
 }

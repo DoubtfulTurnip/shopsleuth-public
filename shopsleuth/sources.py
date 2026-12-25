@@ -10,6 +10,7 @@ import requests
 
 from . import ollama
 from .fetch import normalise
+from .settings import CLOUD_AI_FIELDS, KEYS, valid_model_field
 
 
 def provider_json(url, *, params=None, headers=None, body=None, deadline=7):
@@ -110,33 +111,50 @@ def synthesis(evidence, deadline=8, *, settings=None):
     if settings is not None and "ollama" in settings:
         content = ollama.chat(settings["ollama"], messages, deadline=deadline)
         return _validated_explanation(content, evidence) if content else None
-    key = provider_setting("OPENROUTER_API_KEY", settings)
-    model = provider_setting("OPENROUTER_MODEL", settings)
-    # Require price checks at configuration time and impose a bounded request.
-    budget = provider_setting("OPENROUTER_MAX_ESTIMATED_USD", settings)
+    # Worker snapshots contain only the one selected cloud backend. Never
+    # choose another on error, and fail closed if an ambiguous snapshot is supplied.
+    names = ("openrouter",) if settings is None else CLOUD_AI_FIELDS
+    active = [name for name in names if provider_setting(KEYS[name], settings)]
+    if len(active) != 1:
+        return None
+    name = active[0]
+    fields = CLOUD_AI_FIELDS[name]
+    key = provider_setting(KEYS[name], settings)
+    model = provider_setting(fields["model"], settings)
+    budget = provider_setting(fields["max_estimated_usd"], settings)
     try:
-        input_price = float(provider_setting("OPENROUTER_INPUT_USD_PER_MILLION", settings))
-        output_price = float(provider_setting("OPENROUTER_OUTPUT_USD_PER_MILLION", settings))
+        input_price = float(provider_setting(fields["input_usd_per_million"], settings))
+        output_price = float(provider_setting(fields["output_usd_per_million"], settings))
         cost_cap = float(budget or 0)
     except (ValueError, TypeError):
         return None
     if not all(math.isfinite(x) for x in (input_price, output_price, cost_cap)):
         return None
-    if not key or not model or not evidence or not 0 < cost_cap <= 0.02:
+    if not model or (name != "openrouter" and not valid_model_field("model", model, name)) or not 0 < cost_cap <= 0.02:
         return None
     # UTF-8 byte count is a conservative estimate for ordinary text tokenisation.
     size = len((data + instructions).encode("utf-8")) + 512
     if input_price < 0 or output_price < 0 or (size * input_price + 160 * output_price) / 1_000_000 > cost_cap:
         return None
-    result = provider_json(
-        "https://openrouter.ai/api/v1/chat/completions",
-        headers={"Authorization": "Bearer " + key},
-        body={
-            "model": model, "max_tokens": 160, "response_format": {"type": "json_object"},
-            "messages": messages,
-        }, deadline=deadline,
-    )
-    return _validated_explanation(result["choices"][0]["message"]["content"], evidence)
+    endpoints = {
+        "openrouter": "https://openrouter.ai/api/v1/chat/completions",
+        "openai": "https://api.openai.com/v1/chat/completions",
+        "groq": "https://api.groq.com/openai/v1/chat/completions",
+    }
+    body = {"model": model, "response_format": {"type": "json_object"}, "messages": messages}
+    # Direct APIs document completion token limits; don't send the
+    # deprecated max_tokens field to these providers.
+    body["max_tokens" if name == "openrouter" else "max_completion_tokens"] = 160
+    if name == "openai":
+        body["store"] = False
+    result = provider_json(endpoints[name], headers={"Authorization": "Bearer " + key},
+                           body=body, deadline=deadline)
+    choice = result["choices"][0]
+    if name != "openrouter" and choice.get("finish_reason") != "stop":
+        return None
+    if choice["message"].get("refusal") or not isinstance(choice["message"].get("content"), str):
+        return None
+    return _validated_explanation(choice["message"]["content"], evidence)
 
 
 def _validated_explanation(content, evidence):
@@ -154,3 +172,26 @@ def _validated_explanation(content, evidence):
     ):
         return {"summary": summary, "evidence_ids": references}
     return None
+
+
+def direct_model_catalog(name, key):
+    """Read official provider metadata only; no inference or pricing claims."""
+    endpoints = {"openai": "https://api.openai.com/v1/models",
+                 "groq": "https://api.groq.com/openai/v1/models"}
+    if name not in endpoints or not key:
+        return []
+    result = provider_json(endpoints[name], headers={"Authorization": "Bearer " + key})
+    entries = result.get("data")
+    if not isinstance(entries, list):
+        raise ValueError("Provider model catalog was unavailable.")
+    names = set()
+    for entry in entries[:1000]:
+        identifier = entry.get("id") if isinstance(entry, dict) else None
+        if (not isinstance(identifier, str) or not identifier or key in identifier
+                or not valid_model_field("model", identifier, name)
+                or entry.get("active") is False):
+            continue
+        if name == "openai" and not re.match(r"(?:gpt-|o[1-9]|ft:gpt-)", identifier):
+            continue
+        names.add(identifier)
+    return sorted(names)[:250]
