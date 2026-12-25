@@ -65,7 +65,7 @@
     <section class="admin-section" aria-labelledby="search-tools" data-admin-section="search-tools">
     <h2 id="search-tools" tabindex="-1">Search and analysis</h2>
     <div class="provider-grid">
-    {% for name, title in [('searxng', 'Local search (SearXNG)'), ('brave', 'Brave Search'), ('web_risk', 'Google Web Risk'), ('openrouter', 'OpenRouter'), ('ollama', 'Ollama (local)')] %}
+    {% for name, title in [('searxng', 'Local search (SearXNG)'), ('brave', 'Brave Search'), ('web_risk', 'Google Web Risk'), ('openrouter', 'OpenRouter'), ('openai', 'OpenAI (direct)'), ('groq', 'Groq (direct)'), ('ollama', 'Ollama (local)')] %}
     <details class="report provider-card" hidden>
       <summary><span>{{ title }}</span><span class="provider-state" aria-label="Provider status"></span></summary>
       <form method="post" action="{{ url_for('admin_settings') }}" autocomplete="off" class="integration-settings" data-provider="{{ name }}" hidden>
@@ -75,7 +75,7 @@
       <p>Uses the fixed deployment endpoint. Local search takes priority over Brave Search when active.</p>
       {% elif name == 'ollama' %}
       <label>Installed model <input name="model" type="text" maxlength="128" placeholder="model:tag"></label>
-      <p>Requires an approved local Ollama endpoint. Enabling Ollama switches off OpenRouter without deleting its saved configuration.</p>
+      <p>Requires an approved local Ollama endpoint. Enabling Ollama switches off other AI providers without deleting their saved configuration.</p>
       {% else %}
       <label>Replace credential
         <input name="secret" type="password" maxlength="512" autocomplete="new-password" spellcheck="false">
@@ -96,7 +96,25 @@
       <label>Input price (USD per million tokens) <input name="input_usd_per_million" type="text" inputmode="decimal" maxlength="13"></label>
       <label>Output price (USD per million tokens) <input name="output_usd_per_million" type="text" inputmode="decimal" maxlength="13"></label>
       <label>Maximum estimated cost per request (USD, up to 0.02) <input name="max_estimated_usd" type="text" inputmode="decimal" maxlength="13"></label>
-      <p>Enter both prices (0 for a verified free model) and a positive cap up to 0.02. Save configuration only if you want to store your key before enabling. The estimate is not a provider spending limit; enabling OpenRouter switches off Ollama.</p>
+      <p>Enter both prices (0 for a verified free model) and a positive cap up to 0.02. Save configuration only if you want to store your key before enabling. The estimate is not a provider spending limit; enabling OpenRouter switches off other AI providers.</p>
+      <div class="app-limit-actions"><button type="button" class="secondary" data-save-openrouter-draft>Save configuration only</button></div>
+      {% elif name in ('openai', 'groq') %}
+      <label>Model <input name="model" type="text" maxlength="128" placeholder="model identifier"></label>
+      <button type="button" class="secondary" data-direct-models>Load models</button>
+      <label>Available models
+        <select data-direct-model-picker disabled>
+          <option value="">Load the provider model list first</option>
+        </select>
+      </label>
+      <p data-direct-model-status role="status" aria-live="polite">Uses the saved global credential, not your personal key. Lists candidate models only; you can enter a model manually.</p>
+
+      <label>Input price (USD per million tokens) <input name="input_usd_per_million" type="text" inputmode="decimal" maxlength="13"></label>
+      <label>Output price (USD per million tokens) <input name="output_usd_per_million" type="text" inputmode="decimal" maxlength="13"></label>
+      <label>Maximum estimated cost per request (USD, up to 0.02) <input name="max_estimated_usd" type="text" inputmode="decimal" maxlength="13"></label>
+      <p>The estimate uses the prices you enter; it is not a provider spending limit. Enabling this provider switches off other AI providers.
+        {% if name == 'openai' %}Check <a href="https://openai.com/api/pricing/" target="_blank" rel="noopener noreferrer">OpenAI pricing</a> and enter the current rates for your model.
+        {% elif name == 'groq' %}Check <a href="https://groq.com/pricing/" target="_blank" rel="noopener noreferrer">Groq pricing</a> and enter the current rates for your model.{% endif %}
+      </p>
       <div class="app-limit-actions"><button type="button" class="secondary" data-save-openrouter-draft>Save configuration only</button></div>
       {% endif %}
       <div class="app-limit-actions">

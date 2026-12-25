@@ -15,7 +15,7 @@ def required(endpoint, document):
                 if isinstance(fields, dict) and (fields.get("clear_secret") is True
                         or fields.get("enabled") is False
                         or fields.get("endpoint") == ""
-                        or (name in ("ollama", "openrouter") and fields.get("enabled") is True)):
+                        or (name in ("ollama", "openrouter", "openai", "groq") and fields.get("enabled") is True)):
                     return True
         app = document.get("app")
         return isinstance(app, dict) and any(value is None for value in app.values())

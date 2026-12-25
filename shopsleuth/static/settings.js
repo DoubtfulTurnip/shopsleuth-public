@@ -126,7 +126,7 @@ function show(settings) {
         lines.push(provider.credential_configured ? "Token configured." : "No token set. A token is required if server authentication is enabled.");
       }
       status.textContent = lines.join(" ");
-    } else if (form.dataset.provider === "openrouter") {
+    } else if (["openrouter", "openai", "groq"].includes(form.dataset.provider)) {
       status.textContent = (provider.active ? "Active." : "Off.") + " " +
         (provider.missing.length ? "Required before enabling: " + provider.missing.join(", ") + "." : "Ready to enable. Configuration complete.") +
         " Credential: " + (provider.credential_configured ? "set" : "not set") + ".";
@@ -156,6 +156,11 @@ function show(settings) {
         field === "secret" ? provider.credential_configured : null);
     }
     lockAppButtons(form, settings.editable && Array.from(form.elements).some(item => item.name && !item.disabled));
+    const directPicker = form.querySelector("[data-direct-model-picker]");
+    if (directPicker) {
+      directPicker.disabled = form.elements.model.disabled || directPicker.options.length < 2;
+      directPicker.dataset.locked = directPicker.disabled ? "1" : "0";
+    }
     const probe = form.querySelector("[data-probe]");
     if (probe) {
       probe.dataset.locked = settings.editable ? "0" : "1";
@@ -237,7 +242,7 @@ for (const form of forms) {
       form.querySelector(".provider-save-status").textContent = "No settings changed.";
       return;
     }
-    if (form.dataset.provider === "openrouter" && changes.enabled === true) {
+    if (["openrouter", "openai", "groq"].includes(form.dataset.provider) && changes.enabled === true) {
       const f = form.elements;
       const missing = [];
       if (!f.secret.value && f.secret.dataset.configured !== "true") missing.push("API credential");
@@ -250,13 +255,13 @@ for (const form of forms) {
       }
     }
     const disabling = changes.enabled === false;
-    const switchesAI = changes.enabled === true && ["ollama", "openrouter"].includes(form.dataset.provider);
+    const switchesAI = changes.enabled === true && ["ollama", "openrouter", "openai", "groq"].includes(form.dataset.provider);
     const replacesCredential = Boolean(changes.secret && form.elements.secret?.dataset.configured === "true");
     const clearsEndpoint = changes.endpoint === "";
     if ((replacesCredential || clearsEndpoint) && !await confirmAction(replacesCredential ? "Replace credential?" : "Remove saved endpoint?",
       "The saved configuration will be overwritten.", "Confirm change")) return;
     if ((disabling || switchesAI) && !await confirmAction(disabling ? "Disable provider?" : "Switch AI provider?",
-      disabling ? "New investigations will no longer use this provider." : "Enabling this provider switches off the other AI provider.",
+      disabling ? "New investigations will no longer use this provider." : "Enabling this provider switches off the other AI providers.",
       disabling ? "Disable provider" : "Switch provider")) {
       enabled.checked = enabled.dataset.initial === "true"; return;
     }
@@ -657,3 +662,49 @@ cloudTest.addEventListener("click", async () => {
   } catch (_) { status.textContent = "Connection unavailable."; }
   finally { cloudTest.disabled = cloudTest.dataset.locked === "1"; }
 });
+
+
+for (const form of forms) {
+  const button = form.querySelector("[data-direct-models]");
+  if (!button) continue;
+  const picker = form.querySelector("[data-direct-model-picker]");
+  const notice = form.querySelector("[data-direct-model-status]");
+  let pricedModel = null;
+  function clearStalePrices() {
+    const field = form.elements.model, model = field.value.trim();
+    if (pricedModel === model || (pricedModel === null && model === field.dataset.initial)) return;
+    pricedModel = model;
+    for (const name of ["input_usd_per_million", "output_usd_per_million"]) {
+      if (!form.elements[name].disabled) form.elements[name].value = "";
+    }
+    notice.textContent = "Model changed. Enter current direct-provider token prices before enabling.";
+  }
+  form.elements.model.addEventListener("change", clearStalePrices);
+  picker.addEventListener("change", () => {
+    if (picker.value && !form.elements.model.disabled) {
+      form.elements.model.value = picker.value;
+      clearStalePrices();
+    }
+  });
+  button.addEventListener("click", async () => {
+    button.disabled = true;
+    picker.disabled = true;
+    notice.textContent = "Loading provider models.";
+    try {
+      const response = await fetch("/api/admin/direct-models", {
+        method: "POST", headers: {"Content-Type":"application/json", "X-CSRF-Token": csrfToken},
+        body: JSON.stringify({provider: form.dataset.provider})
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Model listing unavailable.");
+      picker.replaceChildren(new Option("Select a listed model", ""),
+        ...result.models.map(model => new Option(model, model)));
+      picker.disabled = form.elements.model.disabled || result.models.length === 0;
+      picker.dataset.locked = picker.disabled ? "1" : "0";
+      notice.textContent = result.models.length
+        ? "Select a listed model or enter one manually. Check current pricing and JSON-mode compatibility before enabling."
+        : "No candidate models returned. Enter a supported model manually.";
+    } catch (error) { notice.textContent = error.message; }
+    finally { button.disabled = button.dataset.locked === "1"; }
+  });
+}

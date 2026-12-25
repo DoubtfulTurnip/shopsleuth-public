@@ -311,6 +311,26 @@ def create_app(settings=None):
             message = "Browserless Cloud returned HTTP " + str(status) + "."
         return jsonify(error=message + " One attempt counted against the monthly cap."), 502
 
+    @app.post("/api/admin/direct-models")
+    def admin_direct_models():
+        if not has_admin_access():
+            abort(403)
+        from .sources import direct_model_catalog
+        from .settings import saved_direct_ai_secret
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict) or set(body) != {"provider"} or body["provider"] not in ("openai", "groq"):
+            return jsonify(error="Choose a supported direct AI provider."), 400
+        try:
+            name = body["provider"]
+            key = saved_direct_ai_secret(database, app.config["SHOPSLEUTH_SETTINGS_KEY"], name)
+            if not key:
+                return jsonify(error="Save the provider's global credential before loading models."), 400
+            return jsonify(models=direct_model_catalog(name, key))
+        except (SettingsUnavailable, sqlite3.Error):
+            return jsonify(error="Encrypted settings are unavailable."), 503
+        except Exception:
+            return jsonify(error="Provider model listing unavailable. You can still enter a model manually."), 502
+
     @app.get("/api/admin/fetch-health")
     def admin_fetch_health():
         if not has_admin_access():
