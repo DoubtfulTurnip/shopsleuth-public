@@ -159,6 +159,8 @@ Detailed guides:
 - [Feedback and administrator reports](docs/feedback.md)
 - [Private history and rotating guest report links](docs/history-and-sharing.md)
 - [Direct OpenAI and Groq providers](docs/direct-ai.md)
+- [Free public-domain context](docs/public-domain-context.md)
+- [Provider connection tests](docs/provider-tests.md)
 
 ## Privacy and security
 
