@@ -1,0 +1,8 @@
+.history-layout { display:grid; gap:1rem; padding-block: 2rem; max-width: 65rem; }
+.history-entry { display:grid; gap:.5rem; padding-block:1rem; border-top:1px solid var(--line); }
+.history-entry:first-child { margin-top:.75rem; }
+.history-entry p { overflow-wrap:anywhere; }
+.history-entry details { margin-top:.4rem; }
+.share-preview { padding:.8rem; background:var(--panel); border-radius:var(--control); }
+.share-preview ul { margin-top:.5rem; }
+.share-link { width:100%; margin-block:.5rem; }

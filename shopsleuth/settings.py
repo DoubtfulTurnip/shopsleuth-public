@@ -16,18 +16,31 @@ KEYS = {
     "brave": "BRAVE_SEARCH_API_KEY",
     "web_risk": "WEB_RISK_API_KEY",
     "openrouter": "OPENROUTER_API_KEY",
+    "openai": "OPENAI_API_KEY",
+    "groq": "GROQ_API_KEY",
     "firecrawl": "SHOPSLEUTH_FIRECRAWL_API_KEY",
     "browserless": "SHOPSLEUTH_BROWSERLESS_TOKEN",
     "browserless_cloud": "SHOPSLEUTH_BROWSERLESS_CLOUD_TOKEN",
 }
 PROVIDER_NAMES = ("searxng", "ollama", *KEYS)
-AI_PROVIDERS = {"ollama", "openrouter"}
+AI_PROVIDERS = {"ollama", "openrouter", "openai", "groq"}
 OPENROUTER_FIELDS = {
     "model": "OPENROUTER_MODEL",
     "input_usd_per_million": "OPENROUTER_INPUT_USD_PER_MILLION",
     "output_usd_per_million": "OPENROUTER_OUTPUT_USD_PER_MILLION",
     "max_estimated_usd": "OPENROUTER_MAX_ESTIMATED_USD",
 }
+CLOUD_AI_FIELDS = {
+    name: {field: f"{name.upper()}_{env.removeprefix('OPENROUTER_')}"
+           for field, env in OPENROUTER_FIELDS.items()}
+    for name in ("openrouter", "openai", "groq")
+}
+DIRECT_MODELS = {
+    "openai": re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]*"),
+    "groq": re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*(?:/[A-Za-z0-9][A-Za-z0-9_.:-]*)?"),
+}
+DIRECT_EXCLUDED_MODEL_TERMS = ("whisper", "audio", "realtime", "transcribe", "tts", "image",
+                               "moderation", "embedding", "compound", "safeguard", "search")
 MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.:-]*")
 PRICE = re.compile(r"\d{1,4}(?:\.\d{1,8})?")
 COST_LIMIT = Decimal("0.02")
@@ -35,11 +48,15 @@ FETCH_PRIORITY = {"firecrawl": 10, "browserless": 20, "browserless_cloud": 30}
 MONTHLY_DEFAULT = 20
 
 
-def valid_model_field(field, value):
+def valid_model_field(field, value, name="openrouter"):
     if not value:
         return True
     if field == "model":
-        return len(value) <= 128 and bool(MODEL.fullmatch(value))
+        # Known automatic-search/agent systems can incur charges outside the
+        # completion token estimate. Do not offer or accept those here.
+        if name in DIRECT_MODELS and any(term in value.lower() for term in DIRECT_EXCLUDED_MODEL_TERMS):
+            return False
+        return len(value) <= 128 and bool(DIRECT_MODELS.get(name, MODEL).fullmatch(value))
     return bool(PRICE.fullmatch(value)) and (field != "max_estimated_usd" or Decimal(value) <= COST_LIMIT)
 
 
@@ -59,8 +76,8 @@ def provider_env(name):
         fields["api_version"] = prefix + "_API_VERSION"
     if name == "browserless_cloud":
         fields["monthly_limit"] = prefix + "_MONTHLY_LIMIT"
-    if name == "openrouter":
-        fields.update(OPENROUTER_FIELDS)
+    if name in CLOUD_AI_FIELDS:
+        fields.update(CLOUD_AI_FIELDS[name])
     if name == "ollama":
         fields["model"] = ollama.MODEL_ENV
     return fields
@@ -79,10 +96,10 @@ def resolve(name, field, config, default, parse=lambda raw: raw):
     return default, "default"
 
 
-def model_field(field, config):
+def model_field(field, config, name="openrouter"):
     def parse(raw):
-        return raw if valid_model_field(field, raw) else ""
-    return resolve("openrouter", field, config, "", parse)
+        return raw if valid_model_field(field, raw, name) else ""
+    return resolve(name, field, config, "", parse)
 
 
 def ollama_model(config):
@@ -174,6 +191,17 @@ def ai_selection(settings):
     return (next(iter(candidates)) if len(candidates) == 1 else None, len(candidates) > 1)
 
 
+def cloud_ai_missing(name, config, overrides=None):
+    labels = {"model": "model identifier", "input_usd_per_million": "input price",
+              "output_usd_per_million": "output price", "max_estimated_usd": "positive cost cap"}
+    missing = [] if secret_for(name, config, overrides) else ["API credential"]
+    for field, label in labels.items():
+        value = model_field(field, config, name)[0]
+        if not value or (field == "max_estimated_usd" and Decimal(value) <= 0):
+            missing.append(label)
+    return missing
+
+
 def ready(name, config, overrides=None):
     if name == "searxng":
         return bool(endpoint_field(name, config)[0])
@@ -185,10 +213,9 @@ def ready(name, config, overrides=None):
                     and (name != "browserless_cloud" or (secret_for(name, config, overrides) and cloud_field("monthly_limit", config)[0] > 0)))
     if not secret_for(name, config, overrides):
         return False
-    if name != "openrouter":
+    if name not in CLOUD_AI_FIELDS:
         return True
-    values = {field: model_field(field, config)[0] for field in OPENROUTER_FIELDS}
-    return bool(all(values.values()) and Decimal(values["max_estimated_usd"]) > 0)
+    return not cloud_ai_missing(name, config, overrides)
 
 
 def view(revision, settings, editable=True):
@@ -199,7 +226,7 @@ def view(revision, settings, editable=True):
     for name in PROVIDER_NAMES:
         config = settings.get(name, {})
         enabled = is_enabled(name, config)
-        configured = ready(name, config) if name in ("searxng", "ollama") or name in renderers.LABELS else bool(secret_for(name, config))
+        configured = ready(name, config) if name in ("searxng", "ollama") or name in CLOUD_AI_FIELDS or name in renderers.LABELS else bool(secret_for(name, config))
         record = {
             "enabled": editable and enabled,
             "configured": editable and configured,
@@ -215,9 +242,10 @@ def view(revision, settings, editable=True):
             fields["secret"] = "env" if "secret" in record["locked"] else ("admin" if "secret" in config else "unset")
         if name == "ollama":
             record["model"], fields["model"] = ollama_model(config)
-        if name == "openrouter":
-            for field in OPENROUTER_FIELDS:
-                record[field], fields[field] = model_field(field, config)
+        if name in CLOUD_AI_FIELDS:
+            record["missing"] = cloud_ai_missing(name, config)
+            for field in CLOUD_AI_FIELDS[name]:
+                record[field], fields[field] = model_field(field, config, name)
         if name in LOCAL_ENDPOINTS or name == "browserless_cloud":
             record["endpoint"], fields["endpoint"] = endpoint_field(name, config)
         if name in LOCAL_ENDPOINTS:
@@ -254,9 +282,18 @@ def read_settings(path, key):
         return view(None, {}, editable=False)
 
 
+def saved_direct_ai_secret(path, key, name):
+    """Use the admin's global credential, never a member's personal key."""
+    if name not in ("openai", "groq"):
+        return ""
+    with connection(path) as db:
+        _, values = load(db, cipher(key))
+        return secret_for(name, values.get(name, {}))
+
+
 def saved_renderer_probe_secret(path, key, name, endpoint):
     """Use the global credential only for its saved, still-approved origin."""
-    if name not in ("firecrawl", "browserless") or not endpoint:
+    if name not in ("firecrawl", "browserless", "browserless_cloud") or not endpoint:
         return ""
     try:
         with connection(path) as db:
@@ -264,7 +301,9 @@ def saved_renderer_probe_secret(path, key, name, endpoint):
     except SettingsUnavailable:
         return ""
     config = settings.get(name, {})
-    if endpoint != private_endpoints.probe_endpoint(name, config.get("endpoint")):
+    saved = (endpoint_field(name, config)[0] if name == "browserless_cloud"
+             else private_endpoints.probe_endpoint(name, config.get("endpoint")))
+    if endpoint != saved:
         return ""
     return secret_for(name, config)
 
@@ -275,8 +314,8 @@ def update_provider(name, prior, changes):
     allowed = {"enabled"} if name == "searxng" else {"enabled", "secret", "clear_secret"}
     if name == "ollama":
         allowed = {"enabled", "model"}
-    if name == "openrouter":
-        allowed.update(OPENROUTER_FIELDS)
+    if name in CLOUD_AI_FIELDS:
+        allowed.update(CLOUD_AI_FIELDS[name])
     if name in renderers.LABELS:
         allowed.add("priority")
     if name == "firecrawl":
@@ -343,20 +382,24 @@ def update_provider(name, prior, changes):
         if not ollama.valid_model(changes["model"]):
             raise InvalidSettings("Enter the name of an installed local Ollama model, not a cloud model.")
         candidate["model"] = changes["model"]
-    for field in (OPENROUTER_FIELDS.keys() & changes.keys()) if name == "openrouter" else ():
+    for field in (CLOUD_AI_FIELDS[name].keys() & changes.keys()) if name in CLOUD_AI_FIELDS else ():
         value = changes[field]
         if not isinstance(value, str):
             raise InvalidSettings("Model and pricing fields must be text.")
         if value:
             if field == "model":
-                if len(value) > 128 or not MODEL.fullmatch(value):
-                    raise InvalidSettings("Enter a provider/model identifier.")
+                if not valid_model_field(field, value, name):
+                    message = "Enter a provider/model identifier." if name == "openrouter" else "Enter a valid model identifier for this provider."
+                    raise InvalidSettings(message)
             elif not PRICE.fullmatch(value):
                 raise InvalidSettings("Prices must be finite, non-negative decimal values.")
             elif field == "max_estimated_usd" and Decimal(value) > COST_LIMIT:
-                raise InvalidSettings("OpenRouter's estimated USD cap cannot exceed $0.02 per request.")
+                raise InvalidSettings("The estimated USD cap cannot exceed $0.02 per request.")
         candidate[field] = value
     if changes.get("enabled") is True and not ready(name, candidate):
+        if name in CLOUD_AI_FIELDS:
+            label = {"openrouter": "OpenRouter", "openai": "OpenAI", "groq": "Groq"}[name]
+            raise InvalidSettings(label + " needs: " + ", ".join(cloud_ai_missing(name, candidate)) + ". Save configuration only to keep your draft while it is off.")
         if name == "ollama":
             raise InvalidSettings("Configure a fixed private Ollama endpoint in deployment and enter an installed model.")
         if name == "searxng":
@@ -477,14 +520,14 @@ def worker_settings(path, key, owner=None):
         active["ollama"] = {"endpoint": endpoint_field("ollama", local_ai)[0], "model": ollama_model(local_ai)[0]}
     for name in KEYS:
         config = settings.get(name, {})
-        if name == "openrouter" and selected_ai != "openrouter":
+        if name in CLOUD_AI_FIELDS and selected_ai != name:
             continue
         if name == "brave" and "SHOPSLEUTH_SEARXNG_URL" in active:
             continue
         if name in KEYS and name not in renderers.LABELS and is_enabled(name, config) and ready(name, config, overrides):
             active[KEYS[name]] = secret_for(name, config, overrides)
-            if name == "openrouter":
-                active.update({env: model_field(field, config)[0] for field, env in OPENROUTER_FIELDS.items()})
+            if name in CLOUD_AI_FIELDS:
+                active.update({env: model_field(field, config, name)[0] for field, env in CLOUD_AI_FIELDS[name].items()})
     return revision, active
 
 

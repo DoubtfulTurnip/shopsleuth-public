@@ -1,5 +1,6 @@
 """ShopSleuth web entry point."""
 import json
+import hashlib
 import secrets
 import sqlite3
 import time
@@ -9,7 +10,7 @@ from authlib.integrations.flask_client import OAuth
 from flask import Flask, abort, jsonify, redirect, render_template, request, session
 from flask.sessions import SessionInterface, SessionMixin
 
-from . import community, feedback, identity as identity_store, identity_http, notifications, notifications_http, profile
+from . import shares, community, feedback, identity as identity_store, identity_http, notifications, notifications_http, profile
 from .config import Config
 from .confirmation import required as confirmation_required
 from .policy import LOGIN_DEFAULT, LOGIN_FIELD, release, semantic_version
@@ -79,7 +80,7 @@ def create_app(settings=None):
     authentik = oauth.register(
         "authentik", **bootstrap,
         server_metadata_url=issuer + ".well-known/openid-configuration",
-        client_kwargs={"scope": "openid profile", "code_challenge_method": "S256", "timeout": 8},
+        client_kwargs={"scope": " ".join(Config.protocol_defaults(app.config)["scopes"]), "code_challenge_method": "S256", "timeout": 8},
     )
 
     def has_admin_access():
@@ -94,13 +95,19 @@ def create_app(settings=None):
     def current_identity():
         state = identity_store.available(database, app.config)
         active = state.get("active")
-        if active:
-            return state, identity_http.auth_client(app.config, "authentik", active), active["id"]
-        return state, authentik, "deployment"
+        options = identity_store.protocol_values(app.config, state)
+        binding = active["id"] if active else "deployment"
+        if options != {"scopes": list(Config.REQUIRED_SCOPES), "prompt": ""}:
+            binding += ":" + hashlib.sha256(json.dumps(options, sort_keys=True).encode()).hexdigest()
+        client = authentik
+        if active or options != Config.protocol_defaults(app.config):
+            client = identity_http.auth_client(app.config, "authentik", identity_store.credentials(app.config, state), options)
+        return state, client, binding, options
+
 
     @app.before_request
     def require_session():
-        if request.endpoint in {"index", "login", "callback", "health", "static"}:
+        if request.endpoint in {"index", "login", "callback", "health", "static", "shared_page", "shared_report"}:
             return None
         if not session.get("owner"):
             return jsonify(error="Sign in to continue."), 401
@@ -236,6 +243,102 @@ def create_app(settings=None):
             message += " Save the URL to retain it."
         return jsonify(message=message, http_status=status, probe_only=probe_only)
 
+    @app.post("/api/admin/openrouter-models")
+    def admin_openrouter_models():
+        if not has_admin_access():
+            abort(403)
+        import re
+        from .sources import openrouter_models
+        document = request.get_json(silent=True)
+        if (not isinstance(document, dict) or set(document) != {"query"}
+                or not isinstance(document["query"], str)
+                or (document["query"] and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:/ -]{2,79}", document["query"]))):
+            return jsonify(error="Enter at least three model-name characters."), 400
+        try:
+            return jsonify(models=openrouter_models(document["query"]))
+        except Exception:
+            return jsonify(error="Model catalog unavailable. Enter the model ID manually."), 502
+
+    @app.post("/api/admin/openrouter-pricing")
+    def admin_openrouter_pricing():
+        if not has_admin_access():
+            abort(403)
+        from .settings import MODEL
+        from .sources import openrouter_pricing
+        document = request.get_json(silent=True)
+        if (not isinstance(document, dict) or set(document) != {"model"}
+                or not isinstance(document["model"], str) or len(document["model"]) > 128
+                or not MODEL.fullmatch(document["model"])):
+            return jsonify(error="Enter a provider/model identifier."), 400
+        try:
+            return jsonify(openrouter_pricing(document["model"]))
+        except Exception:
+            # No raw upstream errors or data in the UI.
+            return jsonify(error="Fixed prices were unavailable for this exact model. Check the model ID and enter prices manually."), 502
+
+    @app.post("/api/admin/browserless-cloud-test")
+    def admin_browserless_cloud_test():
+        if not has_admin_access():
+            abort(403)
+        from .db import reserve_render
+        from .renderers import CLOUD_ENDPOINTS, cloud_probe
+        from .settings import saved_renderer_probe_secret
+        document = request.get_json(silent=True)
+        if not isinstance(document, dict) or set(document) != {"confirmed"} or document["confirmed"] is not True:
+            return jsonify(error="Confirm the test first. It may consume Browserless account units."), 400
+        settings = read_settings(database, app.config["SHOPSLEUTH_SETTINGS_KEY"])
+        if not settings["editable"]:
+            return jsonify(error="Settings are unavailable."), 503
+        record = settings["providers"]["browserless_cloud"]
+        endpoint = record["endpoint"]
+        credential = saved_renderer_probe_secret(database, app.config["SHOPSLEUTH_SETTINGS_KEY"], "browserless_cloud", endpoint)
+        if endpoint not in CLOUD_ENDPOINTS or not credential:
+            return jsonify(error="Save a valid Browserless Cloud region and token first."), 400
+        if not reserve_render(database, record["monthly_limit"]):
+            return jsonify(error="ShopSleuth's monthly Browserless Cloud request cap is reached or disabled."), 429
+        status = cloud_probe(endpoint, credential)
+        if status == 200:
+            return jsonify(message="Browserless Cloud rendered the test HTML successfully. One attempt counted against the monthly cap.")
+        if status in (401, 403):
+            message = "Browserless Cloud rejected the request. Check the token, region and remaining account units."
+        elif status == 402:
+            message = "Browserless Cloud reports insufficient account units."
+        elif status == 429:
+            message = "Browserless Cloud is busy or has reached its account limit. Check your usage before trying again."
+        elif status is None:
+            message = "Browserless Cloud did not return the expected HTML. Check connectivity, region and account status."
+        else:
+            message = "Browserless Cloud returned HTTP " + str(status) + "."
+        return jsonify(error=message + " One attempt counted against the monthly cap."), 502
+
+    @app.post("/api/admin/direct-models")
+    def admin_direct_models():
+        if not has_admin_access():
+            abort(403)
+        from .sources import direct_model_catalog, ollama_model_catalog
+        from .settings import saved_direct_ai_secret
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict) or set(body) != {"provider"} or body["provider"] not in ("openai", "groq", "ollama"):
+            return jsonify(error="Choose a supported direct AI provider."), 400
+        try:
+            name = body["provider"]
+            if name == "ollama":
+                settings = read_settings(database, app.config["SHOPSLEUTH_SETTINGS_KEY"])
+                if not settings["editable"]:
+                    return jsonify(error="Settings unavailable."), 503
+                endpoint = settings["providers"]["ollama"]["endpoint"]
+                if not endpoint:
+                    return jsonify(error="Configure an approved local-only Ollama endpoint first."), 400
+                return jsonify(models=ollama_model_catalog(endpoint))
+            key = saved_direct_ai_secret(database, app.config["SHOPSLEUTH_SETTINGS_KEY"], name)
+            if not key:
+                return jsonify(error="Save the provider's global credential before loading models."), 400
+            return jsonify(models=direct_model_catalog(name, key))
+        except (SettingsUnavailable, sqlite3.Error):
+            return jsonify(error="Encrypted settings are unavailable."), 503
+        except Exception:
+            return jsonify(error="Provider model listing unavailable. You can still enter a model manually."), 502
+
     @app.get("/api/admin/fetch-health")
     def admin_fetch_health():
         if not has_admin_access():
@@ -271,9 +374,10 @@ def create_app(settings=None):
             return redirect("/")
         session.needs_save = True
         try:
-            _, client, binding = current_identity()
+            _, client, binding, options = current_identity()
             session["oidc_login_binding"] = binding
-            return client.authorize_redirect(app.config["APP_URL"] + "/oauth/callback")
+            kwargs = {"prompt": options["prompt"]} if options["prompt"] else {}
+            return client.authorize_redirect(app.config["APP_URL"] + "/oauth/callback", **kwargs)
         except Exception:
             app.logger.warning("OIDC authorisation unavailable")
             return "Sign-in is currently unavailable.", 503
@@ -288,7 +392,7 @@ def create_app(settings=None):
             return "Sign-in expired. Return to the home page and try again.", 400
         session.needs_save = True
         try:
-            current, client, binding = current_identity()
+            current, client, binding, _ = current_identity()
             if session.get("oidc_login_binding", "deployment") != binding:
                 raise ValueError("OIDC settings changed during sign-in")
             token = client.authorize_access_token()
@@ -343,7 +447,8 @@ def create_app(settings=None):
             scope = evidence_scope(key, revision, snapshot, app.config["BLOCKED_SUFFIXES"], session["owner"])
             job_id = enqueue(database, session["owner"], url, max_active_jobs=limits["max_active_jobs"],
                              jobs_per_hour=limits["jobs_per_hour"], context=context,
-                             community_candidate=community.candidate_allowed(url, body), evidence_scope=scope)
+                             community_candidate=community.candidate_allowed(url, body), evidence_scope=scope,
+                             share_candidate=community.candidate_allowed(url, body) and not context)
         except UnsafeURL as error:
             return jsonify(error=str(error)), 400
         except QueueFull:
@@ -367,6 +472,53 @@ def create_app(settings=None):
             if data:
                 result["context"] = {"source": community.SOURCES.get(data["source"], ""), "notes": data["notes"]}
         return jsonify(result)
+
+    @app.get("/history")
+    def history_page():
+        return render_template("history.html", csrf=session["csrf"])
+
+    @app.get("/api/history")
+    def history():
+        page = request.args.get("page", "1")
+        if not page.isascii() or not page.isdigit() or len(page) > 3 or not 1 <= int(page) <= 100:
+            return jsonify(error="Choose a valid page."), 400
+        return jsonify(shares.history(database, session["owner"], app.config["SECRET_KEY"], int(page)))
+
+    @app.post("/api/history/<job_id>/share")
+    def create_share(job_id):
+        if request.get_json(silent=True) != {"confirmed": True} or request.headers.get("X-Confirm-Destructive") != "yes":
+            return jsonify(error="Confirm this public share before continuing."), 400
+        try:
+            result = shares.create(database, session["owner"], app.config["SECRET_KEY"], job_id)
+        except ValueError as error:
+            return jsonify(error=str(error)), 400
+        if result is None:
+            abort(404)
+        return jsonify(result), 201
+
+    @app.post("/api/shares/<identifier>/revoke")
+    def revoke_share(identifier):
+        if request.get_json(silent=True) != {"confirmed": True} or request.headers.get("X-Confirm-Destructive") != "yes":
+            return jsonify(error="Confirm revoking access."), 400
+        if not shares.revoke(database, session["owner"], identifier):
+            abort(404)
+        return "", 204
+
+    @app.get("/shared")
+    def shared_page():
+        response = app.make_response(render_template("shared.html"))
+        response.headers["X-Robots-Tag"] = "noindex, nofollow, noarchive"
+        return response
+
+    @app.post("/api/shared/report")
+    def shared_report():
+        # Anonymous, read-only lookup; bearer capability stays out of URLs.
+        body = request.get_json(silent=True)
+        result = shares.resolve(database, app.config["SECRET_KEY"], body.get("token")) if isinstance(body, dict) and set(body) == {"token"} else None
+        response = jsonify(result) if result else jsonify(error="This link is unavailable. Ask the owner for the current link.")
+        response.status_code = 200 if result else 404
+        response.headers["X-Robots-Tag"] = "noindex, nofollow, noarchive"
+        return response
 
     @app.route("/api/profile/statistics", methods=["GET", "POST"])
     def profile_statistics():

@@ -38,6 +38,11 @@ def exercise(browser, base, width, height, output):
     page.goto(base)
     expect(page.get_by_role("link", name="Sign in with Authentik")).to_be_visible()
     expect(page.get_by_role("link", name="Feedback", exact=True)).to_have_count(0)
+    if width >= 912:
+        expect(page.locator(".landing-editorial")).to_be_visible()
+        assert page.locator(".landing-editorial").evaluate("img => img.complete && img.naturalWidth > 0")
+    else:
+        expect(page.locator(".landing-editorial")).to_be_hidden()
     assert page.evaluate("document.documentElement.scrollWidth === window.innerWidth")
     def contrast():
         ratios = page.evaluate("""() => {
@@ -56,13 +61,48 @@ def exercise(browser, base, width, height, output):
         page.screenshot(path=str(output / f"signedout-{width}.png"), full_page=True, animations="disabled")
     def scheme():
         return page.evaluate("getComputedStyle(document.documentElement).colorScheme")
+    def open_appearance():
+        picker = page.locator("#appearance-picker")
+        if picker.get_attribute("open") is None:
+            picker.locator("summary").click()
+        return picker
+
+    def set_mode(mode):
+        open_appearance().get_by_label("Colour mode").select_option(mode)
+
+    def set_accent(accent):
+        open_appearance().get_by_label("Accent colour").select_option(accent)
+
+    def accent_value():
+        return page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--action').trim()")
+
     assert scheme() == "dark", "Dark mode must be the default"
-    page.get_by_role("button", name="Use light theme").click()
+    accent_values = {"dark": set(), "light": set()}
+    for mode in ("dark", "light"):
+        set_mode(mode)
+        assert scheme() == mode
+        for accent in ("sage", "blue", "amber", "plum"):
+            set_accent(accent)
+            accent_values[mode].add(accent_value())
+            contrast()
+            assert page.evaluate("document.documentElement.scrollWidth === window.innerWidth")
+    assert all(len(values) == 4 for values in accent_values.values())
+    page.reload()
+    expect(open_appearance().get_by_label("Accent colour")).to_have_value("plum")
+    expect(open_appearance().get_by_label("Colour mode")).to_have_value("light")
+    page.keyboard.press("Escape")
+    expect(page.locator("#appearance-picker")).not_to_have_attribute("open", "")
+    expect(page.locator("#appearance-picker summary")).to_be_focused()
+    set_accent("sage")
+    set_mode("dark")
+    page.keyboard.press("Escape")
+
+    set_mode("light")
     assert scheme() == "light"
     contrast()
     page.reload()
     assert scheme() == "light"
-    page.get_by_role("button", name="Use dark theme").click()
+    set_mode("dark")
     assert scheme() == "dark"
     expect(page.get_by_role("textbox", name="Website or product URL")).to_have_count(0)
     assert page.request.get(base + "/api/admin/settings").status == 401
@@ -144,11 +184,11 @@ def exercise(browser, base, width, height, output):
     optional.click()
     expect(instagram).to_be_checked()
     expect(notes).to_have_value("Synthetic notes")
-    page.get_by_role("button", name="Use light theme").click()
+    set_mode("light")
     assert scheme() == "light"
     expect(instagram).to_be_checked()
     assert page.evaluate("document.documentElement.scrollWidth === window.innerWidth")
-    page.get_by_role("button", name="Use dark theme").click()
+    set_mode("dark")
     assert scheme() == "dark"
     page.unroute("**/api/jobs")
     selected = []
@@ -209,9 +249,11 @@ def exercise(browser, base, width, height, output):
     page.goto(base + "/admin/notifications")
     panel = page.locator('form[data-channel="smtp"]')
     expect(panel.get_by_label("SMTP host and port")).to_be_enabled()
+    expect(panel.locator('[data-source="endpoint"] .source-badge')).to_be_visible()
     panel.get_by_label("SMTP host and port").fill("mail.example.test:" + ("587" if width < 700 else "465"))
     panel.get_by_role("button", name="Save settings").click()
     expect(page.locator("#notification-status")).to_have_text("Settings saved.")
+    expect(panel.locator('[data-source="endpoint"] .source-badge')).to_have_text("Admin saved")
     expect(panel.get_by_role("button", name="Send test notification")).to_be_disabled()
     assert page.evaluate("document.documentElement.scrollWidth === window.innerWidth")
     page.goto(base + "/admin/settings")
@@ -238,6 +280,7 @@ def exercise(browser, base, width, height, output):
     expect(firecrawl.get_by_role("checkbox", name="Enable this provider")).not_to_be_checked()
     expect(firecrawl.get_by_label("Service URL")).to_have_value(endpoint)
     expect(firecrawl.locator(".provider-save-status")).to_have_text("Settings saved.")
+    expect(firecrawl.locator("#ownership-firecrawl-endpoint .source-badge")).to_have_text("Admin saved")
     data = page.request.get(base + "/api/admin/settings").json()
     assert data["providers"]["firecrawl"]["endpoint_draft"] == endpoint
     browserless = page.locator("details:has(form[data-provider='browserless'])")
@@ -261,6 +304,7 @@ def exercise(browser, base, width, height, output):
     page.get_by_role("button", name="Save tier order").click()
     expect(page.locator("#tier-status")).to_have_text("Tier order saved.")
     expect(page.locator("#tier-list li").first).to_contain_text("Browserless (self-hosted)")
+    expect(page.locator("#tier-list li").first.locator(".source-badge")).to_have_text("Admin saved")
     page.get_by_role("button", name="Move Firecrawl up").click()
     page.get_by_role("button", name="Save tier order").click()
     expect(page.locator("#tier-list li").first).to_contain_text("Firecrawl")
@@ -268,6 +312,24 @@ def exercise(browser, base, width, height, output):
     cloud = page.locator("details").filter(has_text="Browserless Cloud")
     expect(cloud.get_by_role("button", name="Save Browserless Cloud")).to_be_enabled()
     expect(cloud.get_by_text("Credential: not set", exact=False)).to_be_visible()
+    expect(cloud.get_by_role("button", name="Test saved connection")).to_be_disabled()
+    # A fixture deployment token is never passed to the external network.
+    with patch.dict(os.environ, {"SHOPSLEUTH_BROWSERLESS_CLOUD_TOKEN": "fixture-only"}), \
+         patch("shopsleuth.renderers.cloud_probe", return_value=200) as probe:
+        page.reload()
+        test = cloud.get_by_role("button", name="Test saved connection")
+        expect(test).to_be_enabled()
+        expect(cloud.locator("#cloud-usage")).to_contain_text("ShopSleuth attempts")
+        test.click()
+        expect(page.get_by_role("dialog")).to_contain_text("may consume Browserless account units")
+        page.get_by_role("dialog").get_by_role("button", name="Cancel").click()
+        probe.assert_not_called()
+        test.click()
+        page.get_by_role("dialog").get_by_role("button", name="Run test").click()
+        expect(cloud.locator("[data-cloud-test-status]")).to_contain_text("rendered the test HTML successfully")
+        probe.assert_called_once_with("https://production-sfo.browserless.io", "fixture-only")
+    # Preserve the preceding navigation-history assertions after reloads.
+    page.reload()
     deployment.click()
     expect(deployment).to_have_attribute("aria-current", "location")
     page.go_back()
@@ -288,6 +350,33 @@ def exercise(browser, base, width, height, output):
     ollama.get_by_role("button", name="Save Ollama (local)").click()
     dialog.get_by_role("button", name="Switch provider").click()
     expect(page.locator("#settings-status")).to_contain_text("Configure a fixed private Ollama endpoint")
+    if width < 700:
+        openrouter = page.locator("details:has(form[data-provider='openrouter'])")
+        page.route("**/api/admin/openrouter-models", lambda route: route.fulfill(json={"models":["example/sample"]}))
+        openrouter.locator("summary").click()
+        openrouter.get_by_label("Replace credential").fill("synthetic-ui-key")
+        openrouter.get_by_role("checkbox", name="Enable this provider").check()
+        openrouter.get_by_role("button", name="Save OpenRouter").click()
+        expect(openrouter.locator(".provider-save-status")).to_contain_text("Required before enabling")
+        openrouter.get_by_role("button", name="Save configuration only").click()
+        expect(openrouter.locator(".provider-status")).to_contain_text("Credential: set")
+        expect(openrouter.get_by_role("checkbox", name="Enable this provider")).not_to_be_checked()
+        with patch("shopsleuth.sources.provider_json", return_value={"data": {"id": "example/sample", "pricing": {"prompt": "0.0000001", "completion": "0.0000003"}}}) as lookup:
+            model = openrouter.get_by_label("Model", exact=True)
+            model.fill("example")
+            expect(openrouter.get_by_label("Available models").locator("option[value='example/sample']")).to_have_count(1)
+            openrouter.get_by_label("Available models").select_option("example/sample")
+            expect(model).to_have_value("example/sample")
+            expect(openrouter.get_by_label("Input price", exact=False)).to_have_value("0.1")
+            expect(openrouter.get_by_label("Output price", exact=False)).to_have_value("0.3")
+            lookup.assert_called_once_with("https://openrouter.ai/api/v1/model/example/sample")
+        openrouter.get_by_role("checkbox", name="Enable this provider").check()
+        openrouter.get_by_role("button", name="Save OpenRouter").click()
+        dialog.get_by_role("button", name="Switch provider").click()
+        expect(openrouter.locator(".provider-state")).to_have_text("Active")
+        openrouter.get_by_role("button", name="Remove credential and disable provider").click()
+        dialog.get_by_role("button", name="Remove and disable").click()
+        expect(openrouter.locator(".provider-state")).to_have_text("Off")
     brave = page.locator("details:has(form[data-provider='brave'])")
     brave.locator("summary").click()
     brave.get_by_label("Replace credential").fill("synthetic-ui-key")
@@ -323,10 +412,11 @@ def exercise(browser, base, width, height, output):
     queue_limit.fill("20")
     page.get_by_role("button", name="Save app limits").click()
     expect(page.locator("#app-settings-status")).to_contain_text("App limits saved")
-    expect(page.locator("#max-active-origin")).to_contain_text("admin panel")
+    expect(page.locator("#max-active-origin .source-badge")).to_have_text("Admin saved")
     page.get_by_role("button", name="Use deployment defaults").click()
     dialog.get_by_role("button", name="Restore defaults").click()
     expect(queue_limit).to_have_value("25")
+    expect(page.locator("#max-active-origin .source-badge")).to_have_text("Built-in default")
     page.get_by_role("button", name="Refresh health").click()
     expect(health).to_contain_text("Recently checked in")
     assert page.evaluate("document.documentElement.scrollWidth === window.innerWidth")
@@ -348,6 +438,16 @@ def exercise(browser, base, width, height, output):
     page.get_by_role("button", name="Discard draft").click()
     dialog.get_by_role("button", name="Discard draft").click()
     expect(page.locator("#oidc-draft")).not_to_contain_text("draft-fixture")
+    expect(page.locator("#oidc-scope-source")).to_contain_text("OIDC_SCOPE")
+    page.locator("#oidc-scope-email").check()
+    page.locator("#oidc-prompt").select_option("login")
+    page.get_by_role("button", name="Save protocol draft").click()
+    expect(page.locator("#oidc-protocol-draft")).to_contain_text("openid profile email")
+    expect(page.locator("#oidc-scope-source")).to_contain_text("Live: openid profile (default)")
+    expect(page.get_by_role("button", name="Activate protocol draft")).to_be_disabled()
+    page.get_by_role("button", name="Discard protocol draft").click()
+    dialog.get_by_role("button", name="Discard protocol", exact=True).click()
+    expect(page.locator("#oidc-protocol-draft")).to_have_text("No protocol draft.")
     assert page.evaluate("document.documentElement.scrollWidth === window.innerWidth")
     assert not failures, failures
     with patch.dict(os.environ, {"SHOPSLEUTH_MAX_ACTIVE_JOBS": "29",
@@ -358,6 +458,7 @@ def exercise(browser, base, width, height, output):
         expect(page.get_by_role("spinbutton", name="Maximum queued and running jobs")).to_have_value("29")
         expect(page.get_by_role("spinbutton", name="Maximum queued and running jobs")).to_be_disabled()
         expect(page.locator("#max-active-origin")).to_contain_text("SHOPSLEUTH_MAX_ACTIVE_JOBS")
+        expect(page.locator("#max-active-origin .source-badge")).to_have_text("Environment · locked")
         expect(page.get_by_role("spinbutton", name="New jobs per user per hour")).to_be_enabled()
         page.get_by_role("link", name="Appearance").click()
         expect(page.get_by_role("textbox", name="Login button text")).to_be_disabled()
@@ -366,7 +467,10 @@ def exercise(browser, base, width, height, output):
         brave = page.locator("details:has(form[data-provider='brave'])")
         brave.locator("summary").click()
         expect(brave.get_by_label("Replace credential")).to_be_disabled()
-        expect(brave.get_by_text("Configured by BRAVE_SEARCH_API_KEY", exact=False)).to_be_visible()
+        expect(brave.locator("#ownership-brave-secret")).to_contain_text("Configured by BRAVE_SEARCH_API_KEY")
+        expect(brave.locator("#ownership-brave-secret .source-badge")).to_have_text("Environment · locked")
+        expect(brave.get_by_label("Replace credential")).to_have_value("")
+        expect(brave.get_by_label("Replace credential")).to_have_attribute("aria-describedby", "ownership-brave-secret")
         local = page.locator("details").filter(has_text="Local search")
         local.locator("summary").click()
         expect(local.get_by_label("Approved endpoint")).to_be_enabled()

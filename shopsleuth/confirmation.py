@@ -15,7 +15,7 @@ def required(endpoint, document):
                 if isinstance(fields, dict) and (fields.get("clear_secret") is True
                         or fields.get("enabled") is False
                         or fields.get("endpoint") == ""
-                        or (name in ("ollama", "openrouter") and fields.get("enabled") is True)):
+                        or (name in ("ollama", "openrouter", "openai", "groq") and fields.get("enabled") is True)):
                     return True
         app = document.get("app")
         return isinstance(app, dict) and any(value is None for value in app.values())
@@ -31,7 +31,7 @@ def required(endpoint, document):
     if endpoint == "profile_statistics":
         return document.get("enabled") is False
     if endpoint == "admin_identity_settings":
-        return document.get("action") in ("discard", "activate", "groups")
+        return document.get("action") in ("discard", "activate", "groups", "protocol_discard", "protocol_activate")
     if endpoint == "feedback_resolve":
         return document.get("status") in ("resolved", "closed")
     return False

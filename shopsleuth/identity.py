@@ -73,9 +73,9 @@ def editability(config):
     if config["OIDC_USE_DEPLOYMENT_ONLY"]:
         why = "Managed by OIDC_USE_DEPLOYMENT_ONLY."
         return why, why
-    client = ("Managed by OIDC_CLIENT_ID and OIDC_CLIENT_SECRET." if Config.env_client(config)
+    client = ("Managed by OIDC_CLIENT_ID and OIDC_CLIENT_SECRET. To manage here, remove both, enable OIDC_ALLOW_WEB_CLIENT and keep valid deployment recovery credentials." if Config.env_client(config)
               else None if config["OIDC_ALLOW_WEB_CLIENT"] else "Locked unless OIDC_ALLOW_WEB_CLIENT is enabled.")
-    groups = "Managed by OIDC_ALLOWED_GROUPS." if Config.env_member_groups(config) else None
+    groups = "Managed by OIDC_ALLOWED_GROUPS. Remove it to edit within OIDC_ALLOWED_MEMBER_GROUPS." if Config.env_member_groups(config) else None
     return client, groups
 
 
@@ -103,6 +103,85 @@ def available(path, config):
     return applicable(state, config)
 
 
+PROTOCOL_ENV = {"scopes": "OIDC_SCOPE", "prompt": "OIDC_PROMPT"}
+
+
+def protocol_locks(config):
+    return {key: ("OIDC_USE_DEPLOYMENT_ONLY" if config["OIDC_USE_DEPLOYMENT_ONLY"]
+                  else env if config[env] is not None else None) for key, env in PROTOCOL_ENV.items()}
+
+
+def protocol_values(config, state):
+    defaults = Config.protocol_defaults(config)
+    locks = protocol_locks(config)
+    active = state.get("protocol_active", {})
+    return {key: defaults[key] if locks[key] else active.get(key, defaults[key]) for key in PROTOCOL_ENV}
+
+
+def credentials(config, state):
+    return state.get("active") or Config.deployment_client(config)
+
+
+def protocol_context(config, state):
+    client = credentials(config, state)
+    # Bind a protocol proof to the exact current client, but never store its secret in the draft.
+    fingerprint = hmac.digest(config["SECRET_KEY"].encode(), client["client_secret"].encode(), "sha256").hex()
+    return {"client_id": client["client_id"], "client": client.get("id", "deployment"),
+            "fingerprint": fingerprint, "values": protocol_values(config, state), "locks": protocol_locks(config)}
+
+
+def protocol_draft(config, state):
+    draft = state.get("protocol_candidate")
+    if draft and draft.get("context") == protocol_context(config, state):
+        return draft
+    return None
+
+
+def proof_valid(proof, owner):
+    now = int(time.time())
+    return proof.get("owner") == owner and now - 600 <= proof.get("at", 0) <= now
+
+
+def protocol_update(state, config, action, document, owner):
+    effective_state = applicable(state, config)
+    locks = protocol_locks(config)
+    if action != "protocol_stage" and all(locks.values()):
+        raise InvalidSettings("OIDC protocol fields are deployment-managed.")
+    if action == "protocol_stage":
+        changes = document["changes"]
+        if not isinstance(changes, dict) or not changes or not set(changes).issubset(PROTOCOL_ENV):
+            raise InvalidSettings("Choose a supported OIDC protocol option.")
+        clean = {}
+        for field, value in changes.items():
+            if lock := locks[field]:
+                raise InvalidSettings("Managed by " + lock + ". Remove it from deployment before editing.")
+            if field == "scopes":
+                try:
+                    clean[field] = Config.normalise_scopes(value)
+                except ValueError as error:
+                    raise InvalidSettings(str(error)) from None
+            elif value not in Config.PROMPTS:
+                raise InvalidSettings("Choose provider default or require sign-in.")
+            else:
+                clean[field] = value
+        state["protocol_candidate"] = {"id": secrets.token_hex(12), "changes": clean,
+                    "options": protocol_values(config, effective_state) | clean,
+                    "context": protocol_context(config, effective_state)}
+    elif action == "protocol_discard":
+        state.pop("protocol_candidate", None)
+    else:
+        draft = protocol_draft(config, effective_state)
+        if not draft or not proof_valid(draft.get("proof", {}), owner):
+            raise InvalidSettings("Verify the current protocol draft with your administrator account before activation.")
+        if any(locks[field] for field in draft["changes"]):
+            raise InvalidSettings("A deployment variable now owns a draft field. Stage again.")
+        state["protocol_active"] = state.get("protocol_active", {}) | draft["changes"]
+        state.pop("protocol_candidate", None)
+        # A credential proof verifies the current scope set; require another proof after changing it.
+        if state.get("candidate"):
+            state["candidate"].pop("proof", None)
+
+
 def update(path, config, document, owner):
     if config["OIDC_USE_DEPLOYMENT_ONLY"]:
         raise InvalidSettings("Deployment-only recovery is enabled.")
@@ -114,11 +193,14 @@ def update(path, config, document, owner):
         "activate": set(),
         "discard": set(),
         "groups": {"groups"},
+        "protocol_stage": {"changes"},
+        "protocol_activate": set(),
+        "protocol_discard": set(),
     }
     if not isinstance(action,str) or action not in expected or set(document) != ({"revision", "action"} | expected[action]):
         raise InvalidSettings("Unknown or deployment-only identity setting.")
     client_lock, group_lock = editability(config)
-    lock = group_lock if action == "groups" else client_lock
+    lock = None if action.startswith("protocol_") else group_lock if action == "groups" else client_lock
     if lock:
         raise InvalidSettings(lock)
     box = cipher(config["SHOPSLEUTH_SETTINGS_KEY"])
@@ -130,7 +212,9 @@ def update(path, config, document, owner):
         bounds = scope(config)
         if state.get("scope") != bounds:
             state = {"scope": bounds}
-        if action == "stage":
+        if action.startswith("protocol_"):
+            protocol_update(state, config, action, document, owner)
+        elif action == "stage":
             client, secret = document["client_id"], document["client_secret"]
             if not isinstance(client, str) or not re.fullmatch(r"[A-Za-z0-9._~-]{1,128}", client):
                 raise InvalidSettings("Enter a valid OIDC client ID.")
@@ -142,7 +226,7 @@ def update(path, config, document, owner):
         elif action == "activate":
             draft = state.get("candidate")
             proof = (draft or {}).get("proof", {})
-            if proof.get("owner") != owner or not int(time.time()) - 600 <= proof.get("at", 0) <= int(time.time()):
+            if not proof_valid(proof, owner) or proof.get("protocol") != protocol_values(config, applicable(state, config)):
                 raise InvalidSettings("Verify the draft with your administrator account before activation.")
             state["active"] = {k: draft[k] for k in ("id", "client_id", "client_secret")}
             state.pop("candidate", None)
@@ -158,13 +242,27 @@ def update(path, config, document, owner):
         save(db, box, revision + 1, state)
 
 
-def prove(path, config, draft_id, owner):
+def prove(path, config, draft_id, owner, options):
     box = cipher(config["SHOPSLEUTH_SETTINGS_KEY"])
     with connection(path) as db:
         db.execute("BEGIN IMMEDIATE")
         revision, state = load(db, box)
         draft = state.get("candidate", {})
         if editability(config)[0] or state.get("scope") != scope(config) or draft.get("id") != draft_id:
+            raise RevisionConflict
+        if options != protocol_values(config, applicable(state, config)):
+            raise RevisionConflict
+        draft["proof"] = {"owner": owner, "at": int(time.time()), "protocol": options}
+        save(db, box, revision + 1, state)
+
+
+def prove_protocol(path, config, draft_id, owner, context):
+    box = cipher(config["SHOPSLEUTH_SETTINGS_KEY"])
+    with connection(path) as db:
+        db.execute("BEGIN IMMEDIATE")
+        revision, state = load(db, box)
+        draft = protocol_draft(config, applicable(state, config))
+        if not draft or draft["id"] != draft_id or draft["context"] != context:
             raise RevisionConflict
         draft["proof"] = {"owner": owner, "at": int(time.time())}
         save(db, box, revision + 1, state)
@@ -182,9 +280,15 @@ def view(path, config, owner):
     state = applicable(state, config)
     candidate = state.get("candidate")
     active = state.get("active")
-    clock = int(time.time())
+    values = protocol_values(config, state)
     proof = (candidate or {}).get("proof", {})
-    ready = proof.get("owner") == owner and clock - 600 <= proof.get("at", 0) <= clock
+    ready = proof_valid(proof, owner) and proof.get("protocol") == values
+    locks = protocol_locks(config)
+    protocol = {key: {"value": values[key], "env": env,
+                      "source": "env" if config[env] is not None else "WebUI" if not locks[key] and key in state.get("protocol_active", {}) else "default",
+                      "lock": ("Managed by " + locks[key] + "." if locks[key] else None) or ("Encrypted identity settings unavailable." if revision is None else None)}
+                for key, env in PROTOCOL_ENV.items()}
+    protocol_candidate = protocol_draft(config, state)
     recovery = bool(config["OIDC_RECOVERY_CLIENT_ID"] and config["OIDC_RECOVERY_CLIENT_SECRET"])
     return {"revision": revision, "editable": not client_lock or not group_lock,
             "client_lock": client_lock, "group_lock": group_lock,
@@ -194,4 +298,8 @@ def view(path, config, owner):
             "recovery_id": config["OIDC_RECOVERY_CLIENT_ID"] if recovery else None,
             "candidate_id": candidate["client_id"] if candidate else None,
             "proof_ready": ready, "allowed_groups": bounds["allow"],
+            "protocol": protocol, "protocol_draft": protocol_candidate["options"] if protocol_candidate else None,
+            "protocol_proof_ready": bool(protocol_candidate and proof_valid(protocol_candidate.get("proof", {}), owner)),
+            "discovery_url": bounds["issuer"] + ".well-known/openid-configuration",
+            "deployment_only": config["OIDC_USE_DEPLOYMENT_ONLY"], "web_client_allowed": config["OIDC_ALLOW_WEB_CLIENT"],
             "member_groups": state.get("groups", bounds["allow"]), "admin_groups": bounds["admins"]}

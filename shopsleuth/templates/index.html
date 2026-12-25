@@ -26,6 +26,7 @@
       <nav class="workspace-nav" aria-label="Account and administration">
         {% if is_admin %}<a class="button nav-action" href="{{ url_for('admin_page') }}">Admin settings</a>{% endif %}
         <a class="button nav-action" href="{{ url_for('profile_page') }}">Profile</a>
+        <a class="button nav-action" href="{{ url_for('history_page') }}">History</a>
         <button id="logout" class="secondary nav-action" type="button">Sign out</button>
       </nav>
       {% endif %}
@@ -88,6 +89,11 @@
     {% endif %}
     <section id="report" class="report investigation-report" aria-labelledby="headline" hidden></section>
     <aside class="desk-guide" aria-labelledby="guide-title">
+      {% if not signed_in %}
+      <img class="landing-editorial" src="{{ url_for('static', filename='images/landing-editorial-small.webp') }}"
+           srcset="{{ url_for('static', filename='images/landing-editorial-small.webp') }} 720w, {{ url_for('static', filename='images/landing-editorial.webp') }} 1440w"
+           sizes="(min-width: 912px) 420px, 1px" alt="" width="720" height="480" decoding="async">
+      {% endif %}
       <p class="section-label">What happens next</p>
       <h2 id="guide-title">Evidence, not a verdict.</h2>
       <ol class="guide-steps">
@@ -107,7 +113,10 @@
         <div><dt>Contributors</dt><dd>{{ stats.contributors }}+</dd></div>
       </dl>
       {% else %}
-      <p class="stats-empty">Not enough eligible activity to show statistics privately yet.</p>
+      <div class="stats-empty-state">
+        <img src="{{ url_for('static', filename='images/evidence-empty.webp') }}" alt="" width="96" height="96" loading="lazy" decoding="async">
+        <p class="stats-empty">Not enough eligible activity to show statistics privately yet.</p>
+      </div>
       {% endif %}
       <p class="field-help">Sensitive, uncertain and unclassified checks are excluded automatically. No product, source, link, notes or individual activity is displayed.</p>
       <a class="button secondary stats-preference" href="{{ url_for('profile_page') }}">Manage statistics participation</a>

@@ -35,8 +35,12 @@ function show(value) {
       } else input.value = row[input.name] || "";
       input.dataset.initial = input.type === "checkbox" ? String(input.checked) : input.value;
       const help = form.querySelector('[data-source="'+input.name+'"]');
-      if (help) help.textContent = row.locks[field] ? "Set by "+row.locks[field]+". Remove it there and redeploy to edit." :
-        (field === "endpoint" && row.endpoint_choices.length === 0 ? "Save a draft here; deployment approval and the network route are required before sending." : "Source: "+row.sources[field]);
+      const source = row.sources[field] === "default" && input.type !== "checkbox" && !input.value && !(field === "secret" && row.credential_configured) ? "unset" : row.sources[field];
+      showFieldSource(input, { hint: help, source, variable: row.locks[field],
+        detail: field === "endpoint" && row.endpoint_choices.length === 0 && !row.locks[field] ?
+          "Save a draft here; deployment approval and the network route are required before sending." : "",
+        credential: field === "secret" ? row.credential_configured : null });
+
     }
     form.querySelector(".provider-status").textContent = row.active ? "Alerts enabled" : (row.configured ? "Configured, alerts off" : row.endpoint_draft ? "Draft destination (not approved)" : "Not yet configured");
     form.querySelector(".test").disabled = !row.configured;

@@ -187,3 +187,40 @@ def probe(name, endpoint, secret=None):
         if response is not None:
             response.close()
         pool.clear()
+
+def cloud_probe(endpoint, secret):
+    """Explicit tiny inline content test; never sends a retailer URL or proxy options."""
+    if endpoint not in CLOUD_ENDPOINTS or not secret:
+        return None
+    marker = b"shopsleuth-connection-test"
+    pool = urllib3.PoolManager(cert_reqs="CERT_REQUIRED")
+    response = None
+    deadline = time.monotonic() + 16
+    try:
+        response = pool.request(
+            "POST", endpoint + "/content",
+            body=json.dumps({"html": "<html><body>shopsleuth-connection-test</body></html>"}).encode(),
+            headers={"Authorization": "Bearer " + secret, "Content-Type": "application/json",
+                     "Accept-Encoding": "identity"},
+            redirect=False, retries=False, preload_content=False, decode_content=False,
+            timeout=urllib3.Timeout(connect=3, read=13, total=15))
+        if response.status != 200:
+            return response.status
+        if (response.headers.get("Content-Type", "").split(";")[0].lower() != "text/html"
+                or response.headers.get("Content-Encoding", "identity").lower() != "identity"):
+            return None
+        data = bytearray()
+        while time.monotonic() < deadline and len(data) <= 4096:
+            chunk = response.read1(min(1024, 4097 - len(data)), decode_content=False)
+            if time.monotonic() >= deadline:
+                return None
+            if not chunk:
+                return 200 if marker in data else None
+            data.extend(chunk)
+        return None
+    except (urllib3.exceptions.HTTPError, OSError, ValueError):
+        return None
+    finally:
+        if response is not None:
+            response.close()
+        pool.clear()

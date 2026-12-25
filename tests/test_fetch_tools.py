@@ -68,6 +68,24 @@ class FetchToolTests(TestCase):
         response.read1.side_effect = lambda size, **kw: raw.read(size)
         return response
 
+    def test_cloud_probe_is_fixed_inline_html_and_never_redirects(self):
+        url = "https://production-sfo.browserless.io"
+        marker = b"shopsleuth-connection-test"
+        response = self.response(b"<html><body>" + marker + b"</body></html>", {"Content-Type": "text/html"})
+        with patch.object(renderers.urllib3, "PoolManager") as pool:
+            pool.return_value.request.return_value = response
+            self.assertIsNone(renderers.cloud_probe("https://invalid.example", "fixture-only"))
+            pool.assert_not_called()
+            self.assertEqual(renderers.cloud_probe(url, "fixture-only"), 200)
+            args, kwargs = pool.return_value.request.call_args
+            self.assertEqual(args, ("POST", url + "/content"))
+            self.assertEqual(set(json.loads(kwargs["body"])), {"html"})
+            self.assertIn(marker.decode(), json.loads(kwargs["body"])["html"])
+            self.assertEqual(kwargs["headers"]["Authorization"], "Bearer fixture-only")
+            self.assertFalse(kwargs["redirect"])
+            self.assertFalse(kwargs["retries"])
+            response.close.assert_called_once()
+
     def test_cloud_api_uses_plain_content_and_does_not_put_token_in_url(self):
         config = {"endpoint": "https://production-sfo.browserless.io", "secret": "fixture-only", "monthly_limit": 20}
         response = self.response(PAGE, {"Content-Type": "text/html; charset=utf-8", "X-Response-Code": "200", "X-Response-URL": URL})

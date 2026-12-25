@@ -10,6 +10,7 @@ import requests
 
 from . import ollama
 from .fetch import normalise
+from .settings import CLOUD_AI_FIELDS, KEYS, valid_model_field
 
 
 def provider_json(url, *, params=None, headers=None, body=None, deadline=7):
@@ -43,6 +44,56 @@ def provider_json(url, *, params=None, headers=None, body=None, deadline=7):
     if not isinstance(data, dict):
         raise ValueError("Provider response had an unexpected shape.")
     return data
+
+
+def openrouter_models(query):
+    from .settings import MODEL
+    data = provider_json("https://openrouter.ai/api/v1/models", params={"q": query, "limit": 12} if query else {"limit": 12})
+    rows = data.get("data")
+    if not isinstance(rows, list):
+        raise ValueError("Model catalog unavailable.")
+    ids = []
+    for row in rows[:100]:
+        if not isinstance(row, dict):
+            continue
+        model = row.get("id")
+        if isinstance(model, str) and len(model) <= 128 and MODEL.fullmatch(model) and model not in ids:
+            ids.append(model)
+        if len(ids) == 12:
+            break
+    return ids
+
+
+def openrouter_pricing(model):
+    """Lookup one public model; never send a credential or perform inference."""
+    from decimal import Decimal, InvalidOperation, ROUND_CEILING
+    from .settings import MODEL, valid_model_field
+    if not isinstance(model, str) or len(model) > 128 or not MODEL.fullmatch(model):
+        raise ValueError("Enter a provider/model identifier.")
+    data = provider_json("https://openrouter.ai/api/v1/model/" + model)["data"]
+    if data["id"] != model or not isinstance(data["pricing"], dict):
+        raise ValueError("Model pricing not available.")
+    prices = data["pricing"]
+    extra = prices.get("request")
+    if extra not in (None, "", "0", 0) and Decimal(str(extra)) != 0:
+        raise ValueError("Unsupported per-request pricing.")
+    result = {}
+    for source, field in (("prompt", "input_usd_per_million"), ("completion", "output_usd_per_million")):
+        raw = prices[source]
+        if not isinstance(raw, str) or len(raw) > 40 or not re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", raw):
+            raise ValueError("Fixed token pricing unavailable.")
+        try:
+            value = Decimal(raw) * 1_000_000
+            if value >= 10000:
+                raise ValueError("Pricing exceeds supported range.")
+            value = value.quantize(Decimal("0.00000001"), rounding=ROUND_CEILING)
+            text = format(value, "f").rstrip("0").rstrip(".") if value else "0"
+        except InvalidOperation:
+            raise ValueError("Fixed token pricing unavailable.") from None
+        if not valid_model_field(field, text):
+            raise ValueError("Fixed token pricing unavailable.")
+        result[field] = text
+    return result
 
 
 def provider_setting(name, settings):
@@ -110,33 +161,50 @@ def synthesis(evidence, deadline=8, *, settings=None):
     if settings is not None and "ollama" in settings:
         content = ollama.chat(settings["ollama"], messages, deadline=deadline)
         return _validated_explanation(content, evidence) if content else None
-    key = provider_setting("OPENROUTER_API_KEY", settings)
-    model = provider_setting("OPENROUTER_MODEL", settings)
-    # Require price checks at configuration time and impose a bounded request.
-    budget = provider_setting("OPENROUTER_MAX_ESTIMATED_USD", settings)
+    # Worker snapshots contain only the one selected cloud backend. Never
+    # choose another on error, and fail closed if an ambiguous snapshot is supplied.
+    names = ("openrouter",) if settings is None else CLOUD_AI_FIELDS
+    active = [name for name in names if provider_setting(KEYS[name], settings)]
+    if len(active) != 1:
+        return None
+    name = active[0]
+    fields = CLOUD_AI_FIELDS[name]
+    key = provider_setting(KEYS[name], settings)
+    model = provider_setting(fields["model"], settings)
+    budget = provider_setting(fields["max_estimated_usd"], settings)
     try:
-        input_price = float(provider_setting("OPENROUTER_INPUT_USD_PER_MILLION", settings))
-        output_price = float(provider_setting("OPENROUTER_OUTPUT_USD_PER_MILLION", settings))
+        input_price = float(provider_setting(fields["input_usd_per_million"], settings))
+        output_price = float(provider_setting(fields["output_usd_per_million"], settings))
         cost_cap = float(budget or 0)
     except (ValueError, TypeError):
         return None
     if not all(math.isfinite(x) for x in (input_price, output_price, cost_cap)):
         return None
-    if not key or not model or not evidence or not 0 < cost_cap <= 0.02:
+    if not model or (name != "openrouter" and not valid_model_field("model", model, name)) or not 0 < cost_cap <= 0.02:
         return None
     # UTF-8 byte count is a conservative estimate for ordinary text tokenisation.
     size = len((data + instructions).encode("utf-8")) + 512
     if input_price < 0 or output_price < 0 or (size * input_price + 160 * output_price) / 1_000_000 > cost_cap:
         return None
-    result = provider_json(
-        "https://openrouter.ai/api/v1/chat/completions",
-        headers={"Authorization": "Bearer " + key},
-        body={
-            "model": model, "max_tokens": 160, "response_format": {"type": "json_object"},
-            "messages": messages,
-        }, deadline=deadline,
-    )
-    return _validated_explanation(result["choices"][0]["message"]["content"], evidence)
+    endpoints = {
+        "openrouter": "https://openrouter.ai/api/v1/chat/completions",
+        "openai": "https://api.openai.com/v1/chat/completions",
+        "groq": "https://api.groq.com/openai/v1/chat/completions",
+    }
+    body = {"model": model, "response_format": {"type": "json_object"}, "messages": messages}
+    # Direct APIs document completion token limits; don't send the
+    # deprecated max_tokens field to these providers.
+    body["max_tokens" if name == "openrouter" else "max_completion_tokens"] = 160
+    if name == "openai":
+        body["store"] = False
+    result = provider_json(endpoints[name], headers={"Authorization": "Bearer " + key},
+                           body=body, deadline=deadline)
+    choice = result["choices"][0]
+    if name != "openrouter" and choice.get("finish_reason") != "stop":
+        return None
+    if choice["message"].get("refusal") or not isinstance(choice["message"].get("content"), str):
+        return None
+    return _validated_explanation(choice["message"]["content"], evidence)
 
 
 def _validated_explanation(content, evidence):
@@ -154,3 +222,37 @@ def _validated_explanation(content, evidence):
     ):
         return {"summary": summary, "evidence_ids": references}
     return None
+
+
+def ollama_model_catalog(endpoint):
+    """List installed models from the exact locally approved server only."""
+    if not endpoint or endpoint != ollama.endpoint(endpoint):
+        return []
+    data = provider_json(endpoint + "/v1/models").get("data")
+    if not isinstance(data, list):
+        raise ValueError("Provider model catalog was unavailable.")
+    return sorted({row["id"] for row in data[:1000] if isinstance(row, dict)
+                   and ollama.valid_model(row.get("id"))})[:250]
+
+
+def direct_model_catalog(name, key):
+    """Read official provider metadata only; no inference or pricing claims."""
+    endpoints = {"openai": "https://api.openai.com/v1/models",
+                 "groq": "https://api.groq.com/openai/v1/models"}
+    if name not in endpoints or not key:
+        return []
+    result = provider_json(endpoints[name], headers={"Authorization": "Bearer " + key})
+    entries = result.get("data")
+    if not isinstance(entries, list):
+        raise ValueError("Provider model catalog was unavailable.")
+    names = set()
+    for entry in entries[:1000]:
+        identifier = entry.get("id") if isinstance(entry, dict) else None
+        if (not isinstance(identifier, str) or not identifier or key in identifier
+                or not valid_model_field("model", identifier, name)
+                or entry.get("active") is False):
+            continue
+        if name == "openai" and not re.match(r"(?:gpt-|o[1-9]|ft:gpt-)", identifier):
+            continue
+        names.add(identifier)
+    return sorted(names)[:250]

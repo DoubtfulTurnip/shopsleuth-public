@@ -21,32 +21,12 @@ const refreshHealth = document.querySelector("#refresh-health");
 
 const localProviders = new Set(["searxng", "ollama", "firecrawl", "browserless"]);
 
-function ownerText(variable, invalid = false) {
-  return "Configured by " + variable + " in .env / Compose. Remove it and redeploy to edit here."
-    + (invalid ? " The app is using a safe default because the value is invalid." : "");
-}
-
-function lockField(control, variable, editable, hint = null, detail = "") {
+function lockField(control, variable, editable, hint = null, detail = "", source = "unset", credential = null) {
   if (!control) return;
   const locked = Boolean(variable || detail);
   control.dataset.locked = locked || !editable ? "1" : "0";
   control.disabled = locked || !editable;
-  let tag = hint;
-  if (!tag) {
-    const id = "ownership-" + (control.form.dataset.provider || control.form.id) + "-" + control.name;
-    tag = document.getElementById(id);
-    if (!tag) {
-      tag = document.createElement("span");
-      tag.id = id;
-      tag.className = "ownership-note";
-      (control.closest("label") || control).after(tag);
-      const current = control.getAttribute("aria-describedby");
-      control.setAttribute("aria-describedby", (current ? current + " " : "") + id);
-    }
-  }
-  if (hint && !locked) return;
-  tag.textContent = variable ? ownerText(variable) : detail;
-  tag.hidden = !locked;
+  showFieldSource(control, {source, variable, detail, hint, credential, unavailable: !editable});
 }
 
 function updateEndpoint(form, provider) {
@@ -88,10 +68,8 @@ function show(settings) {
   const login = settings.app.login_button_text;
   appearance.elements.login_button_text.value = login.value;
   const labelHint = document.querySelector("#login-label-source");
-  labelHint.textContent = login.env ? ownerText(login.env, login.invalid) : "Source: " + sourceLabels[login.source];
   lockField(appearance.elements.login_button_text, login.env, settings.editable, labelHint,
-    login.env && login.invalid ? "Using a safe default." : "");
-  if (login.env) labelHint.textContent = ownerText(login.env, login.invalid);
+    login.env && login.invalid ? "The app is using a safe default because this value is invalid." : "", login.source);
   lockAppButtons(appearance, settings.editable && !login.env);
   for (const field of appFields) {
     const control = appForm.elements[field];
@@ -99,9 +77,9 @@ function show(settings) {
     control.value = value.value;
     control.dataset.initial = control.value;
     const hint = appForm.querySelector(`[data-origin="${field}"]`);
-    hint.textContent = "Source: " + sourceLabels[value.source];
-    lockField(control, value.env, settings.editable, hint);
-    if (value.env) hint.textContent = ownerText(value.env, value.invalid);
+    lockField(control, value.env, settings.editable, hint,
+      value.env && value.invalid ? "The app is using a safe default because this value is invalid." : "", value.source);
+
   }
   lockAppButtons(appForm, settings.editable && appFields.some(field => !settings.app[field].env));
   for (const form of forms) {
@@ -148,6 +126,10 @@ function show(settings) {
         lines.push(provider.credential_configured ? "Token configured." : "No token set. A token is required if server authentication is enabled.");
       }
       status.textContent = lines.join(" ");
+    } else if (["openrouter", "openai", "groq"].includes(form.dataset.provider)) {
+      status.textContent = (provider.active ? "Active." : "Off.") + " " +
+        (provider.missing.length ? "Required before enabling: " + provider.missing.join(", ") + "." : "Ready to enable. Configuration complete.") +
+        " Credential: " + (provider.credential_configured ? "set" : "not set") + ".";
     } else status.textContent = details.join(" · ");
     form.elements.enabled.checked = provider.enabled;
     form.elements.enabled.dataset.initial = String(provider.enabled);
@@ -168,13 +150,35 @@ function show(settings) {
       const endpointHint = field === "endpoint" && provider.endpoint_requires_allowlist && !provider.endpoint_draft_allowed
         ? "No approved endpoint. Set SHOPSLEUTH_" + form.dataset.provider.toUpperCase() + "_ALLOWED_URLS in deployment."
         : "";
-      lockField(item, provider.locked[field], settings.editable, null, endpointHint);
+      const source = field === "enabled" ? provider.enabled_source :
+        field === "endpoint" && provider.endpoint_draft ? "admin" : provider.field_sources[field];
+      lockField(item, provider.locked[field], settings.editable, null, endpointHint, source,
+        field === "secret" ? provider.credential_configured : null);
     }
     lockAppButtons(form, settings.editable && Array.from(form.elements).some(item => item.name && !item.disabled));
+    const directPicker = form.querySelector("[data-direct-model-picker]");
+    if (directPicker) {
+      directPicker.disabled = form.elements.model.disabled || directPicker.options.length < 2;
+      directPicker.dataset.locked = directPicker.disabled ? "1" : "0";
+    }
     const probe = form.querySelector("[data-probe]");
     if (probe) {
       probe.dataset.locked = settings.editable ? "0" : "1";
       probe.disabled = !settings.editable;
+    }
+    for (const button of form.querySelectorAll("[data-openrouter-prices], [data-save-openrouter-draft]")) {
+      button.dataset.locked = settings.editable ? "0" : "1";
+      button.disabled = !settings.editable;
+    }
+    const modelList = form.querySelector("[data-openrouter-model-list]");
+    if (modelList) {
+      modelList.dataset.locked = !settings.editable || Boolean(provider.locked.model) ? "1" : "0";
+      modelList.disabled = modelList.dataset.locked === "1";
+    }
+    const cloudTest = form.querySelector("[data-cloud-test]");
+    if (cloudTest) {
+      cloudTest.dataset.locked = !settings.editable || !provider.credential_configured || !provider.endpoint ? "1" : "0";
+      cloudTest.disabled = cloudTest.dataset.locked === "1";
     }
     const saveURL = form.querySelector("[data-save-url]");
     if (saveURL) {
@@ -238,19 +242,118 @@ for (const form of forms) {
       form.querySelector(".provider-save-status").textContent = "No settings changed.";
       return;
     }
+    if (["openrouter", "openai", "groq"].includes(form.dataset.provider) && changes.enabled === true) {
+      const f = form.elements;
+      const missing = [];
+      if (!f.secret.value && f.secret.dataset.configured !== "true") missing.push("API credential");
+      for (const [field, label] of [["model", "model identifier"], ["input_usd_per_million", "input price"], ["output_usd_per_million", "output price"], ["max_estimated_usd", "positive cost cap"]]) {
+        if (!f[field].value.trim() || (field === "max_estimated_usd" && !(Number(f[field].value) > 0))) missing.push(label);
+      }
+      if (missing.length) {
+        form.querySelector(".provider-save-status").textContent = "Required before enabling: " + missing.join(", ") + ". Use Save configuration only to keep your draft.";
+        return;
+      }
+    }
     const disabling = changes.enabled === false;
-    const switchesAI = changes.enabled === true && ["ollama", "openrouter"].includes(form.dataset.provider);
+    const switchesAI = changes.enabled === true && ["ollama", "openrouter", "openai", "groq"].includes(form.dataset.provider);
     const replacesCredential = Boolean(changes.secret && form.elements.secret?.dataset.configured === "true");
     const clearsEndpoint = changes.endpoint === "";
     if ((replacesCredential || clearsEndpoint) && !await confirmAction(replacesCredential ? "Replace credential?" : "Remove saved endpoint?",
       "The saved configuration will be overwritten.", "Confirm change")) return;
     if ((disabling || switchesAI) && !await confirmAction(disabling ? "Disable provider?" : "Switch AI provider?",
-      disabling ? "New investigations will no longer use this provider." : "Enabling this provider switches off the other AI provider.",
+      disabling ? "New investigations will no longer use this provider." : "Enabling this provider switches off the other AI providers.",
       disabling ? "Disable provider" : "Switch provider")) {
       enabled.checked = enabled.dataset.initial === "true"; return;
     }
     await saveProvider(form, changes, disabling || switchesAI || replacesCredential || clearsEndpoint);
   });
+  form.querySelector("[data-save-openrouter-draft]")?.addEventListener("click", async () => {
+    const changes = collectProviderChanges(form);
+    delete changes.enabled;
+    const localStatus = form.querySelector(".provider-save-status");
+    if (!Object.keys(changes).length) { localStatus.textContent = "No configuration changes to save."; return; }
+    const replacing = Boolean(changes.secret && form.elements.secret.dataset.configured === "true");
+    if (replacing && !await confirmAction("Replace credential?", "The saved configuration will be overwritten.", "Confirm change")) return;
+    await saveProvider(form, changes, replacing);
+  });
+  const lookupButton = form.querySelector("[data-openrouter-prices]");
+  if (lookupButton) {
+    const fields = form.elements, status = form.querySelector("[data-openrouter-prices-status]");
+    const prices = ["input_usd_per_million", "output_usd_per_million"];
+    let lookupSequence = 0, catalogSequence = 0, debounce = null, lastAutoModel = null;
+    async function lookupPrices(automatic = false) {
+      const model = fields.model.value.trim();
+      if (automatic && lastAutoModel === model) return;
+      lastAutoModel = model;
+      const sequence = ++lookupSequence;
+      if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9][A-Za-z0-9_.:-]*$/.test(model)) {
+        status.textContent = "Enter or select a complete provider/model ID.";
+        return;
+      }
+      // Never silently carry an old model's editable prices over to a new model.
+      if (automatic) for (const field of prices) if (!fields[field].disabled) fields[field].value = "";
+      const initial = Object.fromEntries(prices.map(field => [field, fields[field].value]));
+      lookupButton.disabled = true;
+      status.textContent = "Looking up public model pricing.";
+      try {
+        const response = await fetch("/api/admin/openrouter-pricing", {
+          method: "POST", headers: {"Content-Type": "application/json", "X-CSRF-Token": csrfToken},
+          body: JSON.stringify({model})
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || "Price lookup failed.");
+        if (sequence !== lookupSequence || fields.model.value.trim() !== model) return;
+        for (const field of prices) {
+          if (!fields[field].disabled && fields[field].value === initial[field]) fields[field].value = result[field];
+        }
+        if (!fields.max_estimated_usd.disabled && !fields.max_estimated_usd.value) fields.max_estimated_usd.value = "0.02";
+        status.textContent = "Published token prices loaded. Review and save; environment-managed fields were not changed.";
+      } catch (error) {
+        if (sequence === lookupSequence) status.textContent = error.message;
+      } finally { if (sequence === lookupSequence) lookupButton.disabled = lookupButton.dataset.locked === "1"; }
+    }
+    lookupButton.addEventListener("click", () => lookupPrices());
+    fields.model.addEventListener("change", () => {
+      if (fields.model.value.trim() !== fields.model.dataset.initial || lastAutoModel !== null) lookupPrices(true);
+    });
+    const list = form.querySelector("[data-openrouter-model-list]");
+    const modelListStatus = document.querySelector("#openrouter-model-list-status");
+    async function loadCatalog(query) {
+      const sequence = ++catalogSequence;
+      if (list.dataset.locked === "1") return;
+      modelListStatus.textContent = "Loading public models.";
+      try {
+        const response = await fetch("/api/admin/openrouter-models", {
+          method: "POST", headers: {"Content-Type": "application/json", "X-CSRF-Token": csrfToken},
+          body: JSON.stringify({query})
+        });
+        if (!response.ok) throw new Error("Model catalog unavailable.");
+        const result = await response.json();
+        if (sequence !== catalogSequence || list.dataset.locked === "1" || (query && fields.model.value.trim() !== query)) return;
+        list.replaceChildren(new Option("Choose a model", ""), ...result.models.map(id => new Option(id, id)));
+        if (result.models.includes(fields.model.value.trim())) list.value = fields.model.value.trim();
+        modelListStatus.textContent = result.models.length ? "Choose a model or refine the search above." : "No matching models. Enter an exact ID to look up prices.";
+      } catch (_) {
+        if (sequence === catalogSequence) modelListStatus.textContent = "Model catalog unavailable. Manual entry still works.";
+      }
+    }
+    form.closest("details").addEventListener("toggle", () => {
+      if (form.closest("details").open && list.options.length === 1 && list.dataset.locked === "0") loadCatalog("");
+    });
+    fields.model.addEventListener("input", () => {
+      clearTimeout(debounce);
+      ++catalogSequence;
+      const query = fields.model.value.trim();
+      if (!query) { loadCatalog(""); return; }
+      if (query.length < 3 || query.length > 80) return;
+      debounce = setTimeout(() => loadCatalog(query), 450);
+    });
+    list.addEventListener("change", () => {
+      if (!list.value || list.dataset.locked === "1") return;
+      fields.model.value = list.value;
+      lookupPrices(true);
+    });
+  }
   form.querySelector("[data-save-url]")?.addEventListener("click", async event => {
     if (event.currentTarget.disabled) return;
     const input = form.elements.endpoint;
@@ -426,13 +529,24 @@ loadHealth();
 
 const tierNames = ["firecrawl", "browserless", "browserless_cloud"];
 const tierLabels = {firecrawl:"Firecrawl",browserless:"Browserless (self-hosted)",browserless_cloud:"Browserless Cloud"};
-let order = [], priorities = {}, tierLocks = {};
+let order = [], priorities = {}, tierLocks = {}, tierSources = {};
 function drawTiers() {
   const list = document.querySelector("#tier-list");
   list.replaceChildren();
   order.forEach((name, i) => {
     const li = document.createElement("li");
-    li.textContent = tierLabels[name] + (tierLocks[name] ? " — " + tierLocks[name] : "");
+    li.textContent = tierLabels[name] + " ";
+    const badge = document.createElement("span");
+    badge.className = "source-badge";
+    badge.dataset.source = tierSources[name];
+    badge.textContent = {env: "Environment · locked", admin: "Admin saved", default: "Built-in default", unavailable: "Unavailable"}[tierSources[name]];
+    li.append(badge);
+    if (tierSources[name] === "env") {
+      const explanation = document.createElement("p");
+      explanation.className = "field-help";
+      explanation.textContent = "Configured by " + tierLocks[name] + " in .env / Compose. Remove it and redeploy to edit here.";
+      li.append(explanation);
+    }
     for (const [label, delta] of [["↑", -1], ["↓", 1]]) {
       const button = document.createElement("button");
       button.type = "button"; button.className = "secondary"; button.textContent = label;
@@ -453,6 +567,7 @@ function showTiers(settings) {
   const form = document.querySelector("#tier-order"); form.hidden = false;
   priorities = Object.fromEntries(tierNames.map(name => [name, settings.providers[name].priority]));
   tierLocks = Object.fromEntries(tierNames.map(name => [name, settings.providers[name].locked.priority || (!settings.editable ? "Storage unavailable" : "")]));
+  tierSources = Object.fromEntries(tierNames.map(name => [name, !settings.editable ? "unavailable" : settings.providers[name].field_sources.priority]));
   order = [...tierNames].sort((a,b) => priorities[a] - priorities[b]);
   drawTiers();
   form.querySelector("[type=submit]").disabled = !settings.editable || tierNames.filter(name => !tierLocks[name]).length < 2;
@@ -496,6 +611,8 @@ async function loadFetchMetrics() {
     dt.textContent="Browserless Cloud usage (UTC month)";
     dd.textContent=data.cloud_requests + " / " + data.cloud_cap; list.append(dt,dd);
     status.textContent=data.cloud_requests >= data.cloud_cap ? "Cloud request cap reached or quota disabled." : "Diagnostics refreshed.";
+    document.querySelector("#cloud-usage").textContent = data.cloud_requests + " of " + data.cloud_cap + " ShopSleuth attempts this UTC month.";
+
   } catch(error) { status.textContent = error.message; }
 }
 document.querySelector("#refresh-fetch").addEventListener("click",loadFetchMetrics);
@@ -519,5 +636,75 @@ for (const button of document.querySelectorAll("[data-probe]")) {
       status.textContent = response.ok ? result.message : (result.error || "Connection unavailable.");
     } catch (_) { status.textContent = "Connection unavailable."; }
     finally { button.disabled = false; }
+  });
+}
+
+const cloudTest = document.querySelector("[data-cloud-test]");
+cloudTest.addEventListener("click", async () => {
+  const status = document.querySelector("[data-cloud-test-status]");
+  const fields = cloudTest.form.elements;
+  if (fields.secret.value || fields.endpoint.value !== fields.endpoint.dataset.initial ||
+      fields.monthly_limit.value !== fields.monthly_limit.dataset.initial) {
+    status.textContent = "Save your changed region, token or monthly cap before testing.";
+    return;
+  }
+  if (!await confirmAction("Test Browserless Cloud?", "This sends a tiny inline HTML sample using the saved token. It counts against the monthly request cap and may consume Browserless account units.", "Run test")) return;
+  cloudTest.disabled = true;
+  status.textContent = "Testing saved Browserless Cloud connection.";
+  try {
+    const response = await fetch("/api/admin/browserless-cloud-test", {
+      method: "POST", headers: {"Content-Type": "application/json", "X-CSRF-Token": csrfToken},
+      body: JSON.stringify({confirmed: true})
+    });
+    const result = await response.json();
+    status.textContent = response.ok ? result.message : (result.error || "Connection unavailable.");
+    await loadFetchMetrics();
+  } catch (_) { status.textContent = "Connection unavailable."; }
+  finally { cloudTest.disabled = cloudTest.dataset.locked === "1"; }
+});
+
+
+for (const form of forms) {
+  const button = form.querySelector("[data-direct-models]");
+  if (!button) continue;
+  const picker = form.querySelector("[data-direct-model-picker]");
+  const notice = form.querySelector("[data-direct-model-status]");
+  let pricedModel = null;
+  function clearStalePrices() {
+    const field = form.elements.model, model = field.value.trim();
+    if (pricedModel === model || (pricedModel === null && model === field.dataset.initial)) return;
+    pricedModel = model;
+    for (const name of ["input_usd_per_million", "output_usd_per_million"]) {
+      if (form.elements[name] && !form.elements[name].disabled) form.elements[name].value = "";
+    }
+    notice.textContent = form.dataset.provider === "ollama" ? "Local model selected. Save when ready." : "Model changed. Enter current direct-provider token prices before enabling.";
+  }
+  form.elements.model.addEventListener("change", clearStalePrices);
+  picker.addEventListener("change", () => {
+    if (picker.value && !form.elements.model.disabled) {
+      form.elements.model.value = picker.value;
+      clearStalePrices();
+    }
+  });
+  button.addEventListener("click", async () => {
+    button.disabled = true;
+    picker.disabled = true;
+    notice.textContent = "Loading provider models.";
+    try {
+      const response = await fetch("/api/admin/direct-models", {
+        method: "POST", headers: {"Content-Type":"application/json", "X-CSRF-Token": csrfToken},
+        body: JSON.stringify({provider: form.dataset.provider})
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Model listing unavailable.");
+      picker.replaceChildren(new Option("Select a listed model", ""),
+        ...result.models.map(model => new Option(model, model)));
+      picker.disabled = form.elements.model.disabled || result.models.length === 0;
+      picker.dataset.locked = picker.disabled ? "1" : "0";
+      notice.textContent = result.models.length
+        ? (form.dataset.provider === "ollama" ? "Select a locally installed model." : "Select a listed model or enter one manually. Check current pricing and JSON-mode compatibility before enabling.")
+        : "No candidate models returned. Enter a supported model manually.";
+    } catch (error) { notice.textContent = error.message; }
+    finally { button.disabled = button.dataset.locked === "1"; }
   });
 }

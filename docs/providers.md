@@ -31,7 +31,7 @@ Verify both directions using a harmless public page and a private synthetic cana
 
 ### Browserless Cloud
 
-Enable only with a dedicated token and an approved official region. The default cap is 20 requested renders per UTC calendar month, including failed attempts. This counts application attempts, not billing units or usage from other applications.
+Use a dedicated token and choose an official region. Save the settings, then use **Test saved connection** to render a tiny inline HTML sample without sending a retailer URL. Confirm the test because it may consume Browserless account units. It works while the tier is disabled; it does not enable the tier. The default cap is 20 attempts per UTC calendar month, including connection tests and failed requests. The configuration card and fetch diagnostics show current attempts. This is an application cap, not a limit on provider billing units or usage by other applications. Configure any account spend limit directly with Browserless. Only plain content rendering is supported; proxy and challenge-solving modes are intentionally not used.
 
 ## Search and threat intelligence
 
@@ -41,9 +41,9 @@ Google Web Risk Lookup excludes URLs with query strings. Threat results are part
 
 ## AI explanations
 
-OpenRouter and Ollama are mutually exclusive explanation providers; neither is needed for reports.
+OpenRouter, OpenAI, Groq and local Ollama are mutually exclusive explanation providers; none are required for reports. See [Direct AI providers](direct-ai.md) for OpenAI and Groq details.
 
-- **OpenRouter:** configure a model, input/output token prices and estimated maximum of USD 0.02 per request. Configure independent provider-side spend limits, because estimates are not billing guarantees. No alternate paid AI provider is used after failure.
+- **OpenRouter:** save a credential and model separately while disabled if needed. Choose a model from the searchable dropdown (or enter its exact ID) to automatically populate current public token prices, with **Look up model prices** available for a manual refresh without an API key or inference, then review and save the prices and a positive estimated cap of at most USD 0.02 per request. Enter zero only for a verified zero-priced model. Models with unavailable or unsupported pricing require manual review. Environment-owned fields remain locked. Configure independent provider-side spend limits, because estimates are not billing guarantees. No alternate paid AI provider is used after failure.
 - **Ollama:** use a trusted locally deployed service with an installed model and cloud features disabled. Verify local-only operation before setting `SHOPSLEUTH_OLLAMA_LOCAL_ONLY=1` with an exact deployment-pinned or approved private endpoint. Restrict worker egress to that endpoint.
 
 ## Environment ownership and diagnostics
