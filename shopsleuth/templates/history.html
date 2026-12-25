@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en-NZ">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="csrf-token" content="{{ csrf }}">
+<title>Investigation history | ShopSleuth</title>
+<meta name="robots" content="noindex,nofollow">
+<script src="{{ url_for('static', filename='theme.js') }}"></script>
+<link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='history.css') }}">
+<script src="{{ url_for('static', filename='app.js') }}" defer></script>
+<script src="{{ url_for('static', filename='confirm.js') }}" defer></script>
+<script src="{{ url_for('static', filename='shares.js') }}" defer></script>
+<script src="{{ url_for('static', filename='history.js') }}" defer></script>
+</head>
+<body>
+<header class="topbar"><div class="shell topbar-inner">
+{% include 'site_brand.html' %}<div class="topbar-tools">{% include 'theme_toggle.html' %}</div>
+<nav class="workspace-nav" aria-label="Workspace"><a class="button nav-action" href="{{ url_for('index') }}">New check</a><a class="button nav-action" href="{{ url_for('profile_page') }}">Profile</a></nav>
+</div></header>
+<main class="shell history-layout">
+<h1>Your investigations</h1>
+<p>See your searches from the last seven days. Guest access is off until you explicitly create a share for an eligible report.</p>
+<section class="report" aria-labelledby="history-title">
+<h2 id="history-title">Recent searches</h2><div id="history-list"></div>
+</section>
+<section id="report" class="report investigation-report" aria-labelledby="headline" hidden></section>
+<section class="report" aria-labelledby="share-title">
+<h2 id="share-title">Your shared reports</h2>
+<p>Each link rotates automatically seven days after creation and every seven days thereafter. Old links stop working; copy the current link here and send it to your guests. Guests see only the preview below, without any access to your account or other investigations. Your shares remain until revoked.</p>
+<div id="share-list"></div>
+</section>
+<div class="app-limit-actions"><button id="previous" type="button" class="secondary" disabled>Previous page</button><button id="next" type="button" class="secondary" disabled>Next page</button></div>
+<p id="history-status" role="status" aria-live="polite">Loading your investigations…</p>
+</main></body></html>

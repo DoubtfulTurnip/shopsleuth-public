@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en-NZ">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow,noarchive">
+<title>Shared report | ShopSleuth</title>
+<script src="{{ url_for('static', filename='theme.js') }}"></script>
+<link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='history.css') }}">
+<script src="{{ url_for('static', filename='shares.js') }}" defer></script>
+<script src="{{ url_for('static', filename='shared.js') }}" defer></script>
+</head>
+<body>
+<header class="topbar"><div class="shell topbar-inner"><span class="brand">ShopSleuth · Guest report</span><div class="topbar-tools">{% include 'theme_toggle.html' %}</div></div></header>
+<main class="shell history-layout">
+<h1>Shared investigation</h1>
+<p>This is a limited, read-only snapshot. It doesn't provide access to the service or the account that shared it.</p>
+<section class="report" id="guest-report" aria-live="polite">Loading shared report…</section>
+</main></body></html>

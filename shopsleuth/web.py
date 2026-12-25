@@ -10,7 +10,7 @@ from authlib.integrations.flask_client import OAuth
 from flask import Flask, abort, jsonify, redirect, render_template, request, session
 from flask.sessions import SessionInterface, SessionMixin
 
-from . import community, feedback, identity as identity_store, identity_http, notifications, notifications_http, profile
+from . import shares, community, feedback, identity as identity_store, identity_http, notifications, notifications_http, profile
 from .config import Config
 from .confirmation import required as confirmation_required
 from .policy import LOGIN_DEFAULT, LOGIN_FIELD, release, semantic_version
@@ -107,7 +107,7 @@ def create_app(settings=None):
 
     @app.before_request
     def require_session():
-        if request.endpoint in {"index", "login", "callback", "health", "static"}:
+        if request.endpoint in {"index", "login", "callback", "health", "static", "shared_page", "shared_report"}:
             return None
         if not session.get("owner"):
             return jsonify(error="Sign in to continue."), 401
@@ -439,7 +439,8 @@ def create_app(settings=None):
             scope = evidence_scope(key, revision, snapshot, app.config["BLOCKED_SUFFIXES"], session["owner"])
             job_id = enqueue(database, session["owner"], url, max_active_jobs=limits["max_active_jobs"],
                              jobs_per_hour=limits["jobs_per_hour"], context=context,
-                             community_candidate=community.candidate_allowed(url, body), evidence_scope=scope)
+                             community_candidate=community.candidate_allowed(url, body), evidence_scope=scope,
+                             share_candidate=community.candidate_allowed(url, body) and not context)
         except UnsafeURL as error:
             return jsonify(error=str(error)), 400
         except QueueFull:
@@ -463,6 +464,53 @@ def create_app(settings=None):
             if data:
                 result["context"] = {"source": community.SOURCES.get(data["source"], ""), "notes": data["notes"]}
         return jsonify(result)
+
+    @app.get("/history")
+    def history_page():
+        return render_template("history.html", csrf=session["csrf"])
+
+    @app.get("/api/history")
+    def history():
+        page = request.args.get("page", "1")
+        if not page.isascii() or not page.isdigit() or len(page) > 3 or not 1 <= int(page) <= 100:
+            return jsonify(error="Choose a valid page."), 400
+        return jsonify(shares.history(database, session["owner"], app.config["SECRET_KEY"], int(page)))
+
+    @app.post("/api/history/<job_id>/share")
+    def create_share(job_id):
+        if request.get_json(silent=True) != {"confirmed": True} or request.headers.get("X-Confirm-Destructive") != "yes":
+            return jsonify(error="Confirm this public share before continuing."), 400
+        try:
+            result = shares.create(database, session["owner"], app.config["SECRET_KEY"], job_id)
+        except ValueError as error:
+            return jsonify(error=str(error)), 400
+        if result is None:
+            abort(404)
+        return jsonify(result), 201
+
+    @app.post("/api/shares/<identifier>/revoke")
+    def revoke_share(identifier):
+        if request.get_json(silent=True) != {"confirmed": True} or request.headers.get("X-Confirm-Destructive") != "yes":
+            return jsonify(error="Confirm revoking access."), 400
+        if not shares.revoke(database, session["owner"], identifier):
+            abort(404)
+        return "", 204
+
+    @app.get("/shared")
+    def shared_page():
+        response = app.make_response(render_template("shared.html"))
+        response.headers["X-Robots-Tag"] = "noindex, nofollow, noarchive"
+        return response
+
+    @app.post("/api/shared/report")
+    def shared_report():
+        # Anonymous, read-only lookup; bearer capability stays out of URLs.
+        body = request.get_json(silent=True)
+        result = shares.resolve(database, app.config["SECRET_KEY"], body.get("token")) if isinstance(body, dict) and set(body) == {"token"} else None
+        response = jsonify(result) if result else jsonify(error="This link is unavailable. Ask the owner for the current link.")
+        response.status_code = 200 if result else 404
+        response.headers["X-Robots-Tag"] = "noindex, nofollow, noarchive"
+        return response
 
     @app.route("/api/profile/statistics", methods=["GET", "POST"])
     def profile_statistics():

@@ -11,7 +11,7 @@ from .db import claim, connection, finish, initialise, reserve_render, worker_ch
 from .investigate import investigate
 from .settings import worker_settings, evidence_scope
 from .redaction import redact_credentials
-from . import notifications
+from . import notifications, shares
 
 
 def run():
@@ -57,7 +57,7 @@ def run():
                     except sqlite3.Error:
                         logging.warning("Fetch diagnostics unavailable")
                 options = {"settings": settings, "record_fetch": tally}
-                if job["community_candidate"]:
+                if job["community_candidate"] or job["share_candidate"]:
                     def classify(value):
                         nonlocal community_eligible
                         community_eligible = value is True
@@ -77,7 +77,9 @@ def run():
                 item.get("source") == "Retailer website" and item.get("url") == url
                 for item in report["evidence"] if isinstance(item, dict)
             )
-            finish(path, job["id"], report, community_eligible=community_eligible, evidence_scope=scope)
+            projection = shares.projection(url, report) if community_eligible and job["share_candidate"] else None
+            finish(path, job["id"], report, community_eligible=community_eligible, evidence_scope=scope,
+                   share_projection=projection)
             if not report["evidence"]:
                 notifications.enqueue(path, "no_evidence")
         except Exception:
