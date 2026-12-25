@@ -30,11 +30,11 @@ async function loadHistory() {
     const data = await api("/api/history?page=" + page);
     historyList.replaceChildren();
     shareList.replaceChildren();
-    if (!data.jobs.length) shareText(historyList, "p", "No recent searches on this page.");
+    if (!data.jobs.length) shareText(historyList, "p", "No recent checks on this page.");
     data.jobs.forEach(job => {
       const block = entry(historyList);
       shareText(block,"p",job.url);
-      shareText(block,"small",new Date(job.created * 1000).toLocaleString("en-NZ") + " · " + job.status);
+      shareText(block,"small",new Date(job.created * 1000).toLocaleString("en-NZ") + " · " + ({queued:"Waiting to start",running:"Checking",done:"Report ready",failed:"Could not finish"}[job.status] || job.status));
       if (job.status === "done") {
         action(block,"View full report",async () => {
           const result = await api("/api/jobs/" + encodeURIComponent(job.id));
@@ -48,7 +48,7 @@ async function loadHistory() {
         shareText(details, "summary", "Guest preview");
         showSharedProjection(details, job.preview);
         action(details, "Create or view share link", async () => {
-          if (!await window.confirmAction("Share this report?", "Anyone with the current link can see only this limited preview. The link rotates every seven days; private context is excluded.", "Create share")) return;
+          if (!await window.confirmAction("Share this report?", "Anyone with the current link can see this limited preview. The link changes every seven days and your private notes and source are not included.", "Create share")) return;
           const share = await mutate("/api/history/" + encodeURIComponent(job.id) + "/share");
           page = 1;
           await loadHistory();
@@ -57,13 +57,13 @@ async function loadHistory() {
         });
         block.append(details);
       } else if (job.status === "done") {
-        shareText(block,"small","This report is not eligible for public sharing.");
+        shareText(block,"small","This report cannot be shared.");
       }
     });
-    if (!data.shares.length) shareText(shareList,"p","No active shares on this page.");
+    if (!data.shares.length) shareText(shareList,"p","No shared reports on this page.");
     data.shares.forEach(share => {
       const block = entry(shareList);
-      shareText(block,"small","Next rotation: " + new Date(share.rotates_at * 1000).toLocaleString("en-NZ") + " (old link stops working)");
+      shareText(block,"small","Link changes: " + new Date(share.rotates_at * 1000).toLocaleString("en-NZ") + " (old link stops working)");
       const link = new URL("/shared",location.origin);
       link.hash = share.link_fragment;
       const input = document.createElement("input");
@@ -80,11 +80,11 @@ async function loadHistory() {
         try { await navigator.clipboard.writeText(link.href); historyStatus.textContent = "Current link copied."; }
         catch { input.focus(); input.select(); historyStatus.textContent = "Select and copy the current link."; }
       });
-      action(block,"Revoke share",async () => {
-        if (!await window.confirmAction("Revoke guest access?", "All current and future links for this share stop working.", "Revoke share")) return;
+      action(block,"Turn off sharing",async () => {
+        if (!await window.confirmAction("Turn off this shared link?", "This stops all current and future links for this share.", "Turn off sharing")) return;
         await mutate("/api/shares/" + encodeURIComponent(share.id) + "/revoke");
         await loadHistory();
-        historyStatus.textContent = "Share revoked.";
+        historyStatus.textContent = "Shared access turned off.";
       });
       const preview = document.createElement("details");
       shareText(preview,"summary","Exactly what guests see");

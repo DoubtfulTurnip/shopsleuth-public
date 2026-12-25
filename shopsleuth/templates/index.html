@@ -36,12 +36,12 @@
     <header class="desk-heading">
       <p class="section-label">Link checker</p>
       <h1 id="page-title">Check the shop<br class="desktop-break"> before you buy.</h1>
-      <p>Paste a retailer or product link to gather available evidence, see the source of each finding, and understand what is still uncertain.</p>
+      <p>Paste a shop or product link. See what we found, where it came from, and what we could not check.</p>
     </header>
     {% if signed_in %}
     <section class="checker" aria-labelledby="checker-title">
       <div class="checker-heading">
-        <h2 id="checker-title">New investigation</h2>
+        <h2 id="checker-title">Check a shop</h2>
         <span class="quiet-label">Public links only</span>
       </div>
         <form id="investigate">
@@ -51,13 +51,13 @@
                    aria-describedby="url-help" placeholder="https://example.co.nz/product" maxlength="2048" required>
             <button type="submit">Check this link</button>
           </div>
-          <p class="field-help" id="url-help">Paste a public link. Leave out private account or checkout links.</p>
+          <p class="field-help" id="url-help">Paste a link anyone can open, not a private account or checkout page.</p>
           <details class="check-context">
             <summary><span class="context-summary-title">Optional details</span><span class="context-summary-hint">Source and notes</span></summary>
             <div class="context-fields">
               <fieldset id="source" aria-describedby="source-help">
                 <legend>Where did you see it?</legend>
-                <p class="field-help" id="source-help">Pick one, or leave it unspecified.</p>
+                <p class="field-help" id="source-help">Choose one if you remember.</p>
                 <div class="source-choices">
                   {% for value, label in sources.items() %}
                   <label class="context-choice"><input type="radio" name="source" value="{{ value }}"{% if not value %} checked{% endif %}><span>{{ label }}</span></label>
@@ -68,7 +68,7 @@
                 <label for="notes">Your notes (optional)</label>
                 <textarea id="notes" rows="3" maxlength="600" placeholder="What caught your eye? Anything you want to remember?"></textarea>
               </div>
-              <p class="field-help context-privacy-note">These details stay with your own check, not the search providers. Only clearly ordinary products identified from public retailer evidence can contribute to community statistics. Checks with notes, private or uncertain items are excluded automatically.</p>
+              <p class="field-help context-privacy-note">Your source and notes stay with your check. They are not sent to search services. Only clearly ordinary products identified from public shop pages count towards community statistics. Checks with notes or with private, sensitive or uncertain items never count.</p>
             </div>
           </details>
         </form>
@@ -80,9 +80,9 @@
     {% else %}
     <section class="checker signin" aria-labelledby="checker-title">
       <div>
-        <p class="section-label">Private workspace</p>
+        <p class="section-label">Your account</p>
         <h2 id="checker-title">Sign in to check a link</h2>
-        <p>Keep your investigations and optional notes with your own account.</p>
+        <p>Keep your checks and notes with your own account.</p>
       </div>
       <a class="button" href="{{ url_for('login') }}">{{ login_button_text }}</a>
     </section>
@@ -95,31 +95,31 @@
            sizes="(min-width: 912px) 420px, 1px" alt="" width="720" height="480" decoding="async">
       {% endif %}
       <p class="section-label">What happens next</p>
-      <h2 id="guide-title">Evidence, not a verdict.</h2>
+      <h2 id="guide-title">Know what you can check.</h2>
       <ol class="guide-steps">
         <li><span class="step-number" aria-hidden="true">01</span><div><strong>Paste a public link</strong><p>Use a retailer or product page, not a checkout or account link.</p></div></li>
-        <li><span class="step-number" aria-hidden="true">02</span><div><strong>Check available sources</strong><p>ShopSleuth gathers retailer details and enabled independent references.</p></div></li>
-        <li><span class="step-number" aria-hidden="true">03</span><div><strong>Review the findings</strong><p>Read the evidence and its limits. A check cannot guarantee a shop is safe.</p></div></li>
+        <li><span class="step-number" aria-hidden="true">02</span><div><strong>Gather information</strong><p>ShopSleuth looks for details from the shop and other available sources.</p></div></li>
+        <li><span class="step-number" aria-hidden="true">03</span><div><strong>Review the findings</strong><p>Read the findings and what we could not check. No check can guarantee a shop is safe.</p></div></li>
       </ol>
     </aside>
     {% if signed_in %}
     <section class="community-stats" aria-labelledby="community-title">
       <div class="community-heading">
-        <div><h2 id="community-title">Community statistics</h2><p class="field-help">Anonymous, rounded figures from the last six complete days (UTC).</p></div>
+        <div><h2 id="community-title">Community statistics</h2><p class="field-help">Anonymous, rounded totals from the last six complete days (UTC).</p></div>
       </div>
       {% if stats.available %}
       <dl class="stats-grid">
-        <div><dt>Completed eligible checks</dt><dd>{{ stats.checks }}+</dd></div>
+        <div><dt>Checks counted</dt><dd>{{ stats.checks }}+</dd></div>
         <div><dt>Contributors</dt><dd>{{ stats.contributors }}+</dd></div>
       </dl>
       {% else %}
       <div class="stats-empty-state">
         <img src="{{ url_for('static', filename='images/evidence-empty.webp') }}" alt="" width="96" height="96" loading="lazy" decoding="async">
-        <p class="stats-empty">Not enough eligible activity to show statistics privately yet.</p>
+        <p class="stats-empty">There are not enough qualifying checks to show totals without risking anyone’s privacy.</p>
       </div>
       {% endif %}
-      <p class="field-help">Sensitive, uncertain and unclassified checks are excluded automatically. No product, source, link, notes or individual activity is displayed.</p>
-      <a class="button secondary stats-preference" href="{{ url_for('profile_page') }}">Manage statistics participation</a>
+      <p class="field-help">We leave out sensitive, uncertain and unidentified checks. No products, links, notes, sources or individual activity are shown.</p>
+      <a class="button secondary stats-preference" href="{{ url_for('profile_page') }}">Manage my contribution</a>
     </section>
     {% endif %}
   </main>

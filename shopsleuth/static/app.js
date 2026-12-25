@@ -34,28 +34,28 @@ function showReport(result, context) {
   report.dataset.outcome = result.recommendation === "Avoid" ? "avoid" : "limited";
   const summary = append(report, "div", "", "report-summary");
   const meta = append(summary, "div", "", "report-meta");
-  append(meta, "p", "Investigation report", "section-label");
-  append(meta, "span", "Confidence: " + result.confidence, "confidence");
+  append(meta, "p", "Check results", "section-label");
+  append(meta, "span", "Confidence in these findings: " + result.confidence, "confidence");
   const headline = append(summary, "h2", result.recommendation);
   headline.id = "headline";
   headline.tabIndex = -1;
   append(summary, "p", result.summary);
   if (context && (context.source && context.source !== "Not specified" || context.notes)) {
     const privateContext = append(summary, "section", "", "private-context");
-    append(privateContext, "h3", "Your private context");
+    append(privateContext, "h3", "Your private notes and source");
     if (context.source && context.source !== "Not specified") append(privateContext, "p", "Seen on: " + context.source);
     if (context.notes) append(privateContext, "p", context.notes, "private-notes");
   }
   if (result.ai_explanation) {
     const explanation = append(summary, "div", "", "report-explanation");
-    append(explanation, "h3", "AI-assisted explanation");
+    append(explanation, "h3", "AI explanation (may be wrong)");
     append(explanation, "p", result.ai_explanation.summary);
-    append(explanation, "small", "Evidence: " + result.ai_explanation.evidence_ids.join(", "));
+    append(explanation, "small", "Based on findings: " + result.ai_explanation.evidence_ids.join(", "));
   }
   const grid = append(report, "div", "", "report-grid");
   const evidence = append(grid, "section", "", "report-evidence");
   append(evidence, "h3", "Evidence");
-  if (!result.evidence.length) append(evidence, "p", "No evidence was available.");
+  if (!result.evidence.length) append(evidence, "p", "We found no evidence to help assess this shop.");
   for (const item of result.evidence) {
     const block = append(evidence, "article", "", "evidence");
     const heading = append(block, "div", "", "evidence-heading");
@@ -81,7 +81,15 @@ function showReport(result, context) {
   const limitations = append(grid, "section", "", "report-limits");
   append(limitations, "h3", "What could not be checked");
   const gaps = append(limitations, "ul");
-  for (const gap of result.limitations) append(gaps, "li", gap);
+  // Keep original evidence and diagnostic details; explain common technical terms for shoppers.
+  for (const gap of result.limitations) {
+    const item = append(gaps, "li", gap);
+    let explanation = "";
+    if (/HTTP 429|rate limit/i.test(gap)) explanation = "The shop is limiting requests. This does not tell us whether it is safe.";
+    else if (/threat intelligence/i.test(gap)) explanation = "This check looks for links already reported as dangerous. A missing check is not a safety result.";
+    else if (/public-network safety check/i.test(gap)) explanation = "We only open public websites, not private network addresses.";
+    if (explanation) append(item, "small", explanation, "field-help limitation-help");
+  }
   report.hidden = false;
 }
 
@@ -114,7 +122,7 @@ form?.addEventListener("submit", async event => {
   input.readOnly = true;
   form.setAttribute("aria-busy", "true");
   report.hidden = true;
-  showProgress("starting", "Submitting link", "", hostname);
+  showProgress("starting", "Sending link", "", hostname);
   try {
     const { id } = await api("/api/jobs", {
       method: "POST",
@@ -125,18 +133,18 @@ form?.addEventListener("submit", async event => {
       const result = await api("/api/jobs/" + encodeURIComponent(id));
       if (result.status === "done") {
         showReport(result.report, result.context);
-        showProgress("done", "Report ready", "See the evidence and limitations below.", hostname);
+        showProgress("done", "Report ready", "See what we found and what we could not check.", hostname);
         return;
       }
-      if (result.status === "failed") throw new Error("The investigation could not be completed. Try the same link again.");
+      if (result.status === "failed") throw new Error("We could not finish this check. Try the same link again.");
       if (result.status === "queued") {
-        showProgress("queued", "Queued", "Waiting for the investigator to start.", hostname);
+        showProgress("queued", "Queued", "Waiting for your check to start.", hostname);
       } else if (result.status === "running") {
-        showProgress("running", "Checking sources", "ShopSleuth is gathering the available evidence.", hostname);
+        showProgress("running", "Checking sources", "We are looking for information from available sources.", hostname);
       }
       await new Promise(resolve => setTimeout(resolve, 1500));
     }
-    showProgress("waiting", "Still waiting", "Submit the same link to check again.", hostname);
+    showProgress("waiting", "Still waiting", "This check is taking longer than usual. Check the same link again to try retrieving the result.", hostname);
   } catch (error) {
     showProgress("error", "Could not finish the check", error.message, hostname);
   } finally {
