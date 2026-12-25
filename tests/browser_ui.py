@@ -52,10 +52,11 @@ def exercise(browser, base, width, height, output):
                 .reduce((sum, v, i) => sum + v * [.2126,.7152,.0722][i],0);
             const pairs = [['--ink','--canvas'],['--muted','--canvas'],['--ink','--surface'],
               ['--muted','--surface'],['--muted','--panel'],['--muted','--field'],['--link','--panel'],
-              ['--action-ink','--action'],['--action-ink','--action-hover'],['--failure-dot','--failure']];
-            return pairs.map(([a,b]) => [a,b,(Math.max(lum(a),lum(b))+.05)/(Math.min(lum(a),lum(b))+.05)]);
+              ['--action-ink','--action'],['--action-ink','--action-hover'],['--failure-dot','--failure'],
+              ['--field-border','--field',3],['--focus','--canvas',3],['--focus','--surface',3]];
+            return pairs.map(([a,b,min]) => [a,b,(Math.max(lum(a),lum(b))+.05)/(Math.min(lum(a),lum(b))+.05),min || 4.5]);
         }""")
-        assert all(ratio >= 4.5 for _, _, ratio in ratios), ratios
+        assert all(ratio >= minimum for _, _, ratio, minimum in ratios), ratios
     contrast()
     if output:
         page.screenshot(path=str(output / f"signedout-{width}.png"), full_page=True, animations="disabled")
@@ -71,24 +72,29 @@ def exercise(browser, base, width, height, output):
         open_appearance().get_by_label("Colour mode").select_option(mode)
 
     def set_accent(accent):
-        open_appearance().get_by_label("Accent colour").select_option(accent)
+        open_appearance().get_by_label("Colour palette").select_option(accent)
 
     def accent_value():
         return page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--action').trim()")
 
     assert scheme() == "dark", "Dark mode must be the default"
     accent_values = {"dark": set(), "light": set()}
+    canvas_values = {"dark": set(), "light": set()}
     for mode in ("dark", "light"):
         set_mode(mode)
         assert scheme() == mode
-        for accent in ("sage", "blue", "amber", "plum"):
+        for accent in ("sage", "blue", "amber", "evergreen", "plum"):
             set_accent(accent)
             accent_values[mode].add(accent_value())
+            canvas_values[mode].add(page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--canvas').trim()"))
+            if output:
+                page.screenshot(path=str(output / f"palette-{accent}-{mode}-{width}.png"), full_page=True, animations="disabled")
             contrast()
             assert page.evaluate("document.documentElement.scrollWidth === window.innerWidth")
-    assert all(len(values) == 4 for values in accent_values.values())
+    assert all(len(values) == 5 for values in accent_values.values())
+    assert all(len(values) == 5 for values in canvas_values.values())
     page.reload()
-    expect(open_appearance().get_by_label("Accent colour")).to_have_value("plum")
+    expect(open_appearance().get_by_label("Colour palette")).to_have_value("plum")
     expect(open_appearance().get_by_label("Colour mode")).to_have_value("light")
     page.keyboard.press("Escape")
     expect(page.locator("#appearance-picker")).not_to_have_attribute("open", "")

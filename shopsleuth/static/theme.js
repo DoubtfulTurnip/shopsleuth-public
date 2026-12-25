@@ -1,9 +1,9 @@
-/* Apply local appearance preferences before first paint; new browsers start in dark sage. */
+/* Apply local appearance preferences before first paint; new browsers start in dark graphite sage. */
 (() => {
   const root = document.documentElement;
   const modeKey = "shopsleuth-theme";
   const accentKey = "shopsleuth-accent";
-  const accents = new Set(["sage", "blue", "amber", "plum"]);
+  const accents = new Set(["sage", "blue", "amber", "plum", "evergreen"]);
   try {
     if (localStorage.getItem(modeKey) === "light") root.dataset.theme = "light";
     const saved = localStorage.getItem(accentKey);
