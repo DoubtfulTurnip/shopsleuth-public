@@ -185,4 +185,3 @@ class DirectAITests(unittest.TestCase):
             self.assertEqual(call.call_count, 3)
             self.assertNotIn("fixture-one", repr(sources._direct_cache))
             self.assertNotIn("fixture-two", repr(sources._direct_cache))
-
