@@ -119,6 +119,8 @@ Direct HTTP retrieval is built in. The remaining providers are optional and **of
 | Threat intelligence | Google Web Risk | Optional lookup; URLs containing query strings are excluded. |
 | Evidence explanation | OpenRouter, OpenAI, Groq or local Ollama | Choose one; reports work without an AI provider. |
 
+OpenRouter model selection uses the [public text-output model catalog](https://openrouter.ai/docs/api_reference/models), fetched without an API key. The complete supported catalog is cached for 15 minutes per web process. The Refresh catalog button requests a new snapshot, subject to a 15-second fetch cooldown. Filtering only changes the browser's local dropdown; it never sends a search to OpenRouter. Model selection still looks up public fixed-token pricing, and deployment-managed values remain locked.
+
 Configure integrations in **Admin settings** or via deployment environment variables. Read the [provider configuration guide](docs/providers.md) before enabling any of them. It covers exact origin allowlists, renderer isolation, connection tests (including a confirmed, budget-counted Browserless Cloud HTML test), Cloud rendering caps and AI cost limits.
 
 Retailer refusals, rate limits and verification challenges are not a reason to bypass access controls. ShopSleuth does not retry through additional renderers when these restrictions are encountered.
