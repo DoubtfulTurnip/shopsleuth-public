@@ -217,30 +217,34 @@ def create_app(settings=None):
         if "endpoint" in document and "endpoint" not in record["locked"]:
             entered = normalise_endpoint(provider, document["endpoint"])
             if not entered or entered != probe_endpoint(provider, entered):
-                return jsonify(error="The entered URL is not approved for a connection test. Use an exact deployment-approved private origin."), 400
+                return jsonify(error="This service URL is not approved for testing. Ask your deployment administrator to approve it."), 400
             endpoint = entered
             probe_only = entered != effective(provider, entered)
         if not endpoint:
             if record.get("endpoint_draft") or "endpoint" in record["locked"]:
-                return jsonify(error="The saved URL is not approved for a connection test. Ask the deployment administrator to approve the exact origin and web egress."), 400
-            return jsonify(error="Save the private service URL first, then test the saved connection."), 400
+                return jsonify(error="This saved service URL is not approved for testing. Ask your deployment administrator to approve the URL and network access."), 400
+            return jsonify(error="Enter and save the service URL before testing."), 400
         from .settings import saved_renderer_probe_secret
         credential = saved_renderer_probe_secret(database, app.config["SHOPSLEUTH_SETTINGS_KEY"], provider, endpoint)
         status = probe(provider, endpoint, credential) if credential else probe(provider, endpoint)
+        label = "Firecrawl" if provider == "firecrawl" else "Browserless"
         if status is None:
-            return jsonify(error="The saved endpoint did not respond. Check the service and the web container's network route."), 502
-        if provider == "firecrawl" and status != 200:
-            return jsonify(error=f"Firecrawl responded with HTTP {status}, but is not ready. Rendering was not tested."), 502
-        label = "Firecrawl readiness passed" if provider == "firecrawl" else "Browserless reachable"
-        message = f"{label} (HTTP {status}). " + ("Used the saved credential. Rendering was not tested." if credential else "No credential sent. Rendering was not tested.")
-        if provider == "browserless" and status in (401, 403):
-            message = "Browserless reachable, but the saved token was rejected. Check the token." if credential else "Browserless reachable; authentication is required. Save its URL and token to test authentication."
+            return jsonify(error=f"Could not connect to {label}. Check the service URL and network access."), 502
+        if status in (401, 403):
             if credential:
-                return jsonify(error=message), 502
+                token_label = "token" if provider == "browserless" else "API key"
+                return jsonify(error=f"{label} rejected the saved {token_label}. Check the {token_label} and try again.", http_status=status), 502
+            if provider == "firecrawl":
+                return jsonify(error="Firecrawl refused access. Check whether the service requires an API key.", http_status=status), 502
+            message = "Browserless responded, but a token is required. Save its URL and token, then test again."
+        elif status != 200:
+            return jsonify(error=f"{label} responded but is not ready. Check the service and try again.", http_status=status), 502
+        else:
+            message = f"{label} is connected. Page fetching has not been tested."
         if probe_only:
-            message += " Rendering remains disabled until network isolation is verified."
+            message += " Page fetching is disabled until network isolation is confirmed."
         if "endpoint" in document and endpoint != record["probe_endpoint"]:
-            message += " Save the URL to retain it."
+            message += " Save the URL to keep it."
         return jsonify(message=message, http_status=status, probe_only=probe_only)
 
     @app.post("/api/admin/openrouter-models")
@@ -282,7 +286,7 @@ def create_app(settings=None):
         from .settings import saved_renderer_probe_secret
         document = request.get_json(silent=True)
         if not isinstance(document, dict) or set(document) != {"confirmed"} or document["confirmed"] is not True:
-            return jsonify(error="Confirm the test first. It may consume Browserless account units."), 400
+            return jsonify(error="Confirm the test first. It may use Browserless account units."), 400
         settings = read_settings(database, app.config["SHOPSLEUTH_SETTINGS_KEY"])
         if not settings["editable"]:
             return jsonify(error="Settings are unavailable."), 503
@@ -292,21 +296,21 @@ def create_app(settings=None):
         if endpoint not in CLOUD_ENDPOINTS or not credential:
             return jsonify(error="Save a valid Browserless Cloud region and token first."), 400
         if not reserve_render(database, record["monthly_limit"]):
-            return jsonify(error="ShopSleuth's monthly Browserless Cloud request cap is reached or disabled."), 429
+            return jsonify(error="The monthly Browserless Cloud request limit has been reached or is set to zero."), 429
         status = cloud_probe(endpoint, credential)
         if status == 200:
-            return jsonify(message="Browserless Cloud rendered the test HTML successfully. One attempt counted against the monthly cap.")
+            return jsonify(message="Browserless Cloud is connected. A sample page loaded successfully. This used one monthly request.")
         if status in (401, 403):
-            message = "Browserless Cloud rejected the request. Check the token, region and remaining account units."
+            message = "Browserless Cloud refused access. Check the token, region and account balance."
         elif status == 402:
-            message = "Browserless Cloud reports insufficient account units."
+            message = "Browserless Cloud has insufficient account units."
         elif status == 429:
             message = "Browserless Cloud is busy or has reached its account limit. Check your usage before trying again."
         elif status is None:
-            message = "Browserless Cloud did not return the expected HTML. Check connectivity, region and account status."
+            message = "Browserless Cloud could not load the sample page. Check the region and account status."
         else:
-            message = "Browserless Cloud returned HTTP " + str(status) + "."
-        return jsonify(error=message + " One attempt counted against the monthly cap."), 502
+            message = "Browserless Cloud could not load the sample page. Try again later."
+        return jsonify(error=message + " This used one monthly request.", http_status=status), 502
 
     @app.post("/api/admin/direct-models")
     def admin_direct_models():
@@ -347,7 +351,7 @@ def create_app(settings=None):
             return jsonify(error="Choose a supported provider."), 400
         name = body["provider"]
         if name in QUOTA and body.get("confirmed") is not True:
-            return jsonify(error="Confirm the test first. It may consume provider quota."), 400
+            return jsonify(error="Confirm the test first. It may use your provider allowance."), 400
         try:
             return jsonify(message=probe(database, app.config["SHOPSLEUTH_SETTINGS_KEY"], name))
         except ProbeConfiguration as exc:
@@ -355,9 +359,9 @@ def create_app(settings=None):
         except (SettingsUnavailable, sqlite3.Error):
             return jsonify(error="Encrypted settings are unavailable."), 503
         except Exception:
-            message = "Connection test failed. Check the saved configuration, authentication and network access."
+            message = "Could not connect. Check the saved settings and network access."
             if name in QUOTA:
-                message += " The attempt may count toward provider quota."
+                message += " This test may count toward your provider allowance."
             return jsonify(error=message), 502
 
     @app.get("/api/admin/fetch-health")

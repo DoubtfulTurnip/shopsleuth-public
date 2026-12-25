@@ -126,6 +126,11 @@ function show(settings) {
         lines.push(provider.credential_configured ? "Token configured." : "No token set. A token is required if server authentication is enabled.");
       }
       status.textContent = lines.join(" ");
+    } else if (form.dataset.provider === "browserless_cloud") {
+      const region = Array.from(form.elements.endpoint.options).find(option => option.value === provider.endpoint);
+      status.textContent = (provider.active ? "Enabled." : provider.enabled ? "Enabled but not ready." : "Off.") +
+        (region ? " Saved region: " + region.text + "." : " Select a valid region.") +
+        (provider.credential_configured ? " Token saved." : " Add an account token before testing.");
     } else if (["openrouter", "openai", "groq"].includes(form.dataset.provider)) {
       status.textContent = (provider.active ? "Active." : "Off.") + " " +
         (provider.missing.length ? "Required before enabling: " + provider.missing.join(", ") + "." : "Ready to enable. Configuration complete.") +
@@ -404,11 +409,20 @@ for (const form of forms) {
     const input = form.elements.endpoint;
     if (!input.reportValidity()) return;
     const endpoint = input.value.trim();
+    const isCloudRegion = form.dataset.provider === "browserless_cloud";
+    const localStatus = form.querySelector(".provider-save-status");
     if (endpoint === input.dataset.initial) {
-      form.querySelector(".provider-save-status").textContent = "This URL is already saved."; return;
+      localStatus.textContent = isCloudRegion ? "This region is already saved." : "This URL is already saved."; return;
+    }
+    if (isCloudRegion && Object.keys(collectProviderChanges(form)).some(field => field !== "endpoint")) {
+      localStatus.textContent = "Other settings have changed too. Use Save Browserless Cloud to save them together.";
+      return;
     }
     if (!endpoint && !await confirmAction("Remove saved endpoint?", "The existing service URL will be removed.", "Remove endpoint")) return;
     await saveProvider(form, {endpoint}, !endpoint);
+    if (isCloudRegion && localStatus.textContent === "Settings saved.") {
+      localStatus.textContent = statusText.textContent = "Region saved. You can test this connection now.";
+    }
   });
   for (const button of form.querySelectorAll("[data-disable], [data-remove]")) {
     button.addEventListener("click", async () => {
@@ -684,7 +698,7 @@ for (const button of document.querySelectorAll("[data-probe]")) {
   button.addEventListener("click", async () => {
     const status = document.querySelector('[data-probe-status="' + button.dataset.probe + '"]');
     button.disabled = true;
-    status.textContent = "Checking approved endpoint.";
+    status.textContent = "Checking connection...";
     try {
       const response = await fetch("/api/admin/renderer-probe", {
         method:"POST", headers:{"Content-Type":"application/json","X-CSRF-Token":csrfToken},
@@ -695,8 +709,8 @@ for (const button of document.querySelectorAll("[data-probe]")) {
         })
       });
       const result = await response.json();
-      status.textContent = response.ok ? result.message : (result.error || "Connection unavailable.");
-    } catch (_) { status.textContent = "Connection unavailable."; }
+      status.textContent = response.ok ? result.message : (result.error || "Could not connect. Try again later.");
+    } catch (_) { status.textContent = "Could not connect. Try again later."; }
     finally { button.disabled = false; }
   });
 }
@@ -710,18 +724,18 @@ cloudTest.addEventListener("click", async () => {
     status.textContent = "Save your changed region, token or monthly cap before testing.";
     return;
   }
-  if (!await confirmAction("Test Browserless Cloud?", "This sends a tiny inline HTML sample using the saved token. It counts against the monthly request cap and may consume Browserless account units.", "Run test")) return;
+  if (!await confirmAction("Test Browserless Cloud?", "This loads a sample page using the saved token. It uses one monthly request and may consume Browserless account units.", "Run test")) return;
   cloudTest.disabled = true;
-  status.textContent = "Testing saved Browserless Cloud connection.";
+  status.textContent = "Checking connection...";
   try {
     const response = await fetch("/api/admin/browserless-cloud-test", {
       method: "POST", headers: {"Content-Type": "application/json", "X-CSRF-Token": csrfToken},
       body: JSON.stringify({confirmed: true})
     });
     const result = await response.json();
-    status.textContent = response.ok ? result.message : (result.error || "Connection unavailable.");
+    status.textContent = response.ok ? result.message : (result.error || "Could not connect. Try again later.");
     await loadFetchMetrics();
-  } catch (_) { status.textContent = "Connection unavailable."; }
+  } catch (_) { status.textContent = "Could not connect. Try again later."; }
   finally { cloudTest.disabled = cloudTest.dataset.locked === "1"; }
 });
 
