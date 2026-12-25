@@ -21,32 +21,12 @@ const refreshHealth = document.querySelector("#refresh-health");
 
 const localProviders = new Set(["searxng", "ollama", "firecrawl", "browserless"]);
 
-function ownerText(variable, invalid = false) {
-  return "Configured by " + variable + " in .env / Compose. Remove it and redeploy to edit here."
-    + (invalid ? " The app is using a safe default because the value is invalid." : "");
-}
-
-function lockField(control, variable, editable, hint = null, detail = "") {
+function lockField(control, variable, editable, hint = null, detail = "", source = "unset", credential = null) {
   if (!control) return;
   const locked = Boolean(variable || detail);
   control.dataset.locked = locked || !editable ? "1" : "0";
   control.disabled = locked || !editable;
-  let tag = hint;
-  if (!tag) {
-    const id = "ownership-" + (control.form.dataset.provider || control.form.id) + "-" + control.name;
-    tag = document.getElementById(id);
-    if (!tag) {
-      tag = document.createElement("span");
-      tag.id = id;
-      tag.className = "ownership-note";
-      (control.closest("label") || control).after(tag);
-      const current = control.getAttribute("aria-describedby");
-      control.setAttribute("aria-describedby", (current ? current + " " : "") + id);
-    }
-  }
-  if (hint && !locked) return;
-  tag.textContent = variable ? ownerText(variable) : detail;
-  tag.hidden = !locked;
+  showFieldSource(control, {source, variable, detail, hint, credential, unavailable: !editable});
 }
 
 function updateEndpoint(form, provider) {
@@ -88,10 +68,8 @@ function show(settings) {
   const login = settings.app.login_button_text;
   appearance.elements.login_button_text.value = login.value;
   const labelHint = document.querySelector("#login-label-source");
-  labelHint.textContent = login.env ? ownerText(login.env, login.invalid) : "Source: " + sourceLabels[login.source];
   lockField(appearance.elements.login_button_text, login.env, settings.editable, labelHint,
-    login.env && login.invalid ? "Using a safe default." : "");
-  if (login.env) labelHint.textContent = ownerText(login.env, login.invalid);
+    login.env && login.invalid ? "The app is using a safe default because this value is invalid." : "", login.source);
   lockAppButtons(appearance, settings.editable && !login.env);
   for (const field of appFields) {
     const control = appForm.elements[field];
@@ -99,9 +77,9 @@ function show(settings) {
     control.value = value.value;
     control.dataset.initial = control.value;
     const hint = appForm.querySelector(`[data-origin="${field}"]`);
-    hint.textContent = "Source: " + sourceLabels[value.source];
-    lockField(control, value.env, settings.editable, hint);
-    if (value.env) hint.textContent = ownerText(value.env, value.invalid);
+    lockField(control, value.env, settings.editable, hint,
+      value.env && value.invalid ? "The app is using a safe default because this value is invalid." : "", value.source);
+
   }
   lockAppButtons(appForm, settings.editable && appFields.some(field => !settings.app[field].env));
   for (const form of forms) {
@@ -168,7 +146,10 @@ function show(settings) {
       const endpointHint = field === "endpoint" && provider.endpoint_requires_allowlist && !provider.endpoint_draft_allowed
         ? "No approved endpoint. Set SHOPSLEUTH_" + form.dataset.provider.toUpperCase() + "_ALLOWED_URLS in deployment."
         : "";
-      lockField(item, provider.locked[field], settings.editable, null, endpointHint);
+      const source = field === "enabled" ? provider.enabled_source :
+        field === "endpoint" && provider.endpoint_draft ? "admin" : provider.field_sources[field];
+      lockField(item, provider.locked[field], settings.editable, null, endpointHint, source,
+        field === "secret" ? provider.credential_configured : null);
     }
     lockAppButtons(form, settings.editable && Array.from(form.elements).some(item => item.name && !item.disabled));
     const probe = form.querySelector("[data-probe]");
@@ -426,13 +407,24 @@ loadHealth();
 
 const tierNames = ["firecrawl", "browserless", "browserless_cloud"];
 const tierLabels = {firecrawl:"Firecrawl",browserless:"Browserless (self-hosted)",browserless_cloud:"Browserless Cloud"};
-let order = [], priorities = {}, tierLocks = {};
+let order = [], priorities = {}, tierLocks = {}, tierSources = {};
 function drawTiers() {
   const list = document.querySelector("#tier-list");
   list.replaceChildren();
   order.forEach((name, i) => {
     const li = document.createElement("li");
-    li.textContent = tierLabels[name] + (tierLocks[name] ? " — " + tierLocks[name] : "");
+    li.textContent = tierLabels[name] + " ";
+    const badge = document.createElement("span");
+    badge.className = "source-badge";
+    badge.dataset.source = tierSources[name];
+    badge.textContent = {env: "Environment · locked", admin: "Admin saved", default: "Built-in default", unavailable: "Unavailable"}[tierSources[name]];
+    li.append(badge);
+    if (tierSources[name] === "env") {
+      const explanation = document.createElement("p");
+      explanation.className = "field-help";
+      explanation.textContent = "Configured by " + tierLocks[name] + " in .env / Compose. Remove it and redeploy to edit here.";
+      li.append(explanation);
+    }
     for (const [label, delta] of [["↑", -1], ["↓", 1]]) {
       const button = document.createElement("button");
       button.type = "button"; button.className = "secondary"; button.textContent = label;
@@ -453,6 +445,7 @@ function showTiers(settings) {
   const form = document.querySelector("#tier-order"); form.hidden = false;
   priorities = Object.fromEntries(tierNames.map(name => [name, settings.providers[name].priority]));
   tierLocks = Object.fromEntries(tierNames.map(name => [name, settings.providers[name].locked.priority || (!settings.editable ? "Storage unavailable" : "")]));
+  tierSources = Object.fromEntries(tierNames.map(name => [name, !settings.editable ? "unavailable" : settings.providers[name].field_sources.priority]));
   order = [...tierNames].sort((a,b) => priorities[a] - priorities[b]);
   drawTiers();
   form.querySelector("[type=submit]").disabled = !settings.editable || tierNames.filter(name => !tierLocks[name]).length < 2;
