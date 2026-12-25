@@ -84,9 +84,10 @@
 
       {% endif %}
       {% if name == 'openrouter' %}
-      <label>Model <input name="model" type="text" maxlength="128" placeholder="provider/model"></label>
+      <label>Model <input name="model" type="text" list="openrouter-models" maxlength="128" placeholder="Search providers or models"></label>
+      <datalist id="openrouter-models"></datalist>
       <div class="app-limit-actions"><button type="button" class="secondary" data-openrouter-prices>Look up model prices</button></div>
-      <p data-openrouter-prices-status role="status">Looks up public model pricing without using your API key or running AI.</p>
+      <p data-openrouter-prices-status role="status">Select or enter a model to automatically populate its public prices. Refresh prices manually if needed. No API key or AI request is used.</p>
       <label>Input price (USD per million tokens) <input name="input_usd_per_million" type="text" inputmode="decimal" maxlength="13"></label>
       <label>Output price (USD per million tokens) <input name="output_usd_per_million" type="text" inputmode="decimal" maxlength="13"></label>
       <label>Maximum estimated cost per request (USD, up to 0.02) <input name="max_estimated_usd" type="text" inputmode="decimal" maxlength="13"></label>

@@ -236,6 +236,22 @@ def create_app(settings=None):
             message += " Save the URL to retain it."
         return jsonify(message=message, http_status=status, probe_only=probe_only)
 
+    @app.post("/api/admin/openrouter-models")
+    def admin_openrouter_models():
+        if not has_admin_access():
+            abort(403)
+        import re
+        from .sources import openrouter_models
+        document = request.get_json(silent=True)
+        if (not isinstance(document, dict) or set(document) != {"query"}
+                or not isinstance(document["query"], str)
+                or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:/ -]{2,79}", document["query"])):
+            return jsonify(error="Enter at least three model-name characters."), 400
+        try:
+            return jsonify(models=openrouter_models(document["query"]))
+        except Exception:
+            return jsonify(error="Model catalog unavailable. Enter the model ID manually."), 502
+
     @app.post("/api/admin/openrouter-pricing")
     def admin_openrouter_pricing():
         if not has_admin_access():

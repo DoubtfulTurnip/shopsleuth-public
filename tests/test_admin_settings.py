@@ -136,6 +136,19 @@ class AdminSettingsTests(unittest.TestCase):
             self.assertEqual(result.status_code, 200)
             self.assertTrue(result.json["providers"]["openrouter"]["active"])
 
+    def test_openrouter_model_catalog_is_bounded_and_filters_ids(self):
+        self.login(["users", "admins"])
+        route = "/api/admin/openrouter-models"
+        fixture = {"data": [{"id": "example/sample"}, {"id": "https://invalid.example"},
+                            {"id": "example/sample"}, {"id": "example/another"}]}
+        with patch("shopsleuth.sources.provider_json", return_value=fixture) as query:
+            response = self.client.post(route, json={"query": "example"}, headers=self.csrf)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json["models"], ["example/sample", "example/another"])
+            query.assert_called_once_with("https://openrouter.ai/api/v1/models", params={"q": "example", "limit": 12})
+            self.assertEqual(self.client.post(route, json={"query": "x"}, headers=self.csrf).status_code, 400)
+            self.assertEqual(self.client.post(route, json={"query": "example", "secret": FIXTURE_TOKEN}, headers=self.csrf).status_code, 400)
+
     def test_openrouter_public_price_lookup_does_not_send_key_or_change_settings(self):
         self.login(["users", "admins"])
         route = "/api/admin/openrouter-pricing"

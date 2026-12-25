@@ -45,6 +45,24 @@ def provider_json(url, *, params=None, headers=None, body=None, deadline=7):
     return data
 
 
+def openrouter_models(query):
+    from .settings import MODEL
+    data = provider_json("https://openrouter.ai/api/v1/models", params={"q": query, "limit": 12})
+    rows = data.get("data")
+    if not isinstance(rows, list):
+        raise ValueError("Model catalog unavailable.")
+    ids = []
+    for row in rows[:100]:
+        if not isinstance(row, dict):
+            continue
+        model = row.get("id")
+        if isinstance(model, str) and len(model) <= 128 and MODEL.fullmatch(model) and model not in ids:
+            ids.append(model)
+        if len(ids) == 12:
+            break
+    return ids
+
+
 def openrouter_pricing(model):
     """Lookup one public model; never send a credential or perform inference."""
     from decimal import Decimal, InvalidOperation, ROUND_CEILING

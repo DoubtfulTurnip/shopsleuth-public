@@ -266,28 +266,63 @@ for (const form of forms) {
     if (replacing && !await confirmAction("Replace credential?", "The saved configuration will be overwritten.", "Confirm change")) return;
     await saveProvider(form, changes, replacing);
   });
-  form.querySelector("[data-openrouter-prices]")?.addEventListener("click", async event => {
-    const button = event.currentTarget, fields = form.elements, model = fields.model.value.trim();
-    const status = form.querySelector("[data-openrouter-prices-status]");
-    if (!model) { status.textContent = "Enter a model ID first."; return; }
-    button.disabled = true;
-    status.textContent = "Looking up public model pricing.";
-    try {
-      const response = await fetch("/api/admin/openrouter-pricing", {
-        method: "POST", headers: {"Content-Type": "application/json", "X-CSRF-Token": csrfToken},
-        body: JSON.stringify({model})
-      });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error || "Price lookup failed.");
-      if (fields.model.value.trim() !== model) { status.textContent = "Model changed; look up pricing again."; return; }
-      for (const field of ["input_usd_per_million", "output_usd_per_million"]) {
-        if (!fields[field].disabled) fields[field].value = result[field];
+  const lookupButton = form.querySelector("[data-openrouter-prices]");
+  if (lookupButton) {
+    const fields = form.elements, status = form.querySelector("[data-openrouter-prices-status]");
+    const prices = ["input_usd_per_million", "output_usd_per_million"];
+    let lookupSequence = 0, catalogSequence = 0, debounce = null;
+    async function lookupPrices(automatic = false) {
+      const model = fields.model.value.trim(), sequence = ++lookupSequence;
+      if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9][A-Za-z0-9_.:-]*$/.test(model)) {
+        status.textContent = "Enter or select a complete provider/model ID.";
+        return;
       }
-      if (!fields.max_estimated_usd.disabled && !fields.max_estimated_usd.value) fields.max_estimated_usd.value = "0.02";
-      status.textContent = "Published token prices loaded. Review and save; environment-managed fields were not changed.";
-    } catch (error) { status.textContent = error.message; }
-    finally { button.disabled = button.dataset.locked === "1"; }
-  });
+      // Never silently carry an old model's editable prices over to a new model.
+      if (automatic) for (const field of prices) if (!fields[field].disabled) fields[field].value = "";
+      const initial = Object.fromEntries(prices.map(field => [field, fields[field].value]));
+      lookupButton.disabled = true;
+      status.textContent = "Looking up public model pricing.";
+      try {
+        const response = await fetch("/api/admin/openrouter-pricing", {
+          method: "POST", headers: {"Content-Type": "application/json", "X-CSRF-Token": csrfToken},
+          body: JSON.stringify({model})
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || "Price lookup failed.");
+        if (sequence !== lookupSequence || fields.model.value.trim() !== model) return;
+        for (const field of prices) {
+          if (!fields[field].disabled && fields[field].value === initial[field]) fields[field].value = result[field];
+        }
+        if (!fields.max_estimated_usd.disabled && !fields.max_estimated_usd.value) fields.max_estimated_usd.value = "0.02";
+        status.textContent = "Published token prices loaded. Review and save; environment-managed fields were not changed.";
+      } catch (error) {
+        if (sequence === lookupSequence) status.textContent = error.message;
+      } finally { if (sequence === lookupSequence) lookupButton.disabled = lookupButton.dataset.locked === "1"; }
+    }
+    lookupButton.addEventListener("click", () => lookupPrices());
+    fields.model.addEventListener("change", () => {
+      if (fields.model.value.trim() !== fields.model.dataset.initial) lookupPrices(true);
+    });
+    fields.model.addEventListener("input", () => {
+      clearTimeout(debounce);
+      const query = fields.model.value.trim(), sequence = ++catalogSequence;
+      if (query.length < 3 || query.length > 80) return;
+      debounce = setTimeout(async () => {
+        try {
+          const response = await fetch("/api/admin/openrouter-models", {
+            method: "POST", headers: {"Content-Type": "application/json", "X-CSRF-Token": csrfToken},
+            body: JSON.stringify({query})
+          });
+          if (!response.ok) return;
+          const result = await response.json();
+          if (sequence !== catalogSequence || fields.model.value.trim() !== query) return;
+          document.querySelector("#openrouter-models").replaceChildren(...result.models.map(id => {
+            const option = document.createElement("option"); option.value = id; return option;
+          }));
+        } catch (_) { /* Manual entry remains usable if the public catalog is unavailable. */ }
+      }, 450);
+    });
+  }
   form.querySelector("[data-save-url]")?.addEventListener("click", async event => {
     if (event.currentTarget.disabled) return;
     const input = form.elements.endpoint;
