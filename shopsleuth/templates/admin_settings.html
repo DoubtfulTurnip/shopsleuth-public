@@ -84,8 +84,13 @@
 
       {% endif %}
       {% if name == 'openrouter' %}
-      <label>Model <input name="model" type="text" list="openrouter-models" maxlength="128" placeholder="Search providers or models"></label>
-      <datalist id="openrouter-models"></datalist>
+      <label>Model <input name="model" type="text" maxlength="128" placeholder="Search or enter a provider/model ID"></label>
+      <label>Available models
+        <select data-openrouter-model-list aria-describedby="openrouter-model-list-status" disabled>
+          <option value="">Open this card to load models</option>
+        </select>
+      </label>
+      <p class="field-help" id="openrouter-model-list-status" role="status">Type at least three characters to filter the model list, or enter an exact ID.</p>
       <div class="app-limit-actions"><button type="button" class="secondary" data-openrouter-prices>Look up model prices</button></div>
       <p data-openrouter-prices-status role="status">Select or enter a model to automatically populate its public prices. Refresh prices manually if needed. No API key or AI request is used.</p>
       <label>Input price (USD per million tokens) <input name="input_usd_per_million" type="text" inputmode="decimal" maxlength="13"></label>

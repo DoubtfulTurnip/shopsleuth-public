@@ -352,6 +352,7 @@ def exercise(browser, base, width, height, output):
     expect(page.locator("#settings-status")).to_contain_text("Configure a fixed private Ollama endpoint")
     if width < 700:
         openrouter = page.locator("details:has(form[data-provider='openrouter'])")
+        page.route("**/api/admin/openrouter-models", lambda route: route.fulfill(json={"models":["example/sample"]}))
         openrouter.locator("summary").click()
         openrouter.get_by_label("Replace credential").fill("synthetic-ui-key")
         openrouter.get_by_role("checkbox", name="Enable this provider").check()
@@ -362,9 +363,10 @@ def exercise(browser, base, width, height, output):
         expect(openrouter.get_by_role("checkbox", name="Enable this provider")).not_to_be_checked()
         with patch("shopsleuth.sources.provider_json", return_value={"data": {"id": "example/sample", "pricing": {"prompt": "0.0000001", "completion": "0.0000003"}}}) as lookup:
             model = openrouter.get_by_label("Model", exact=True)
-            page.route("**/api/admin/openrouter-models", lambda route: route.fulfill(json={"models":["example/sample"]}))
-            model.fill("example/sample")
-            model.blur()
+            model.fill("example")
+            expect(openrouter.get_by_label("Available models").locator("option[value='example/sample']")).to_have_count(1)
+            openrouter.get_by_label("Available models").select_option("example/sample")
+            expect(model).to_have_value("example/sample")
             expect(openrouter.get_by_label("Input price", exact=False)).to_have_value("0.1")
             expect(openrouter.get_by_label("Output price", exact=False)).to_have_value("0.3")
             lookup.assert_called_once_with("https://openrouter.ai/api/v1/model/example/sample")

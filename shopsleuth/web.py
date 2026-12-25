@@ -252,7 +252,7 @@ def create_app(settings=None):
         document = request.get_json(silent=True)
         if (not isinstance(document, dict) or set(document) != {"query"}
                 or not isinstance(document["query"], str)
-                or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:/ -]{2,79}", document["query"])):
+                or (document["query"] and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:/ -]{2,79}", document["query"]))):
             return jsonify(error="Enter at least three model-name characters."), 400
         try:
             return jsonify(models=openrouter_models(document["query"]))

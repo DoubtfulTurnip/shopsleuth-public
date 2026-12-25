@@ -165,6 +165,11 @@ function show(settings) {
       button.dataset.locked = settings.editable ? "0" : "1";
       button.disabled = !settings.editable;
     }
+    const modelList = form.querySelector("[data-openrouter-model-list]");
+    if (modelList) {
+      modelList.dataset.locked = !settings.editable || Boolean(provider.locked.model) ? "1" : "0";
+      modelList.disabled = modelList.dataset.locked === "1";
+    }
     const cloudTest = form.querySelector("[data-cloud-test]");
     if (cloudTest) {
       cloudTest.dataset.locked = !settings.editable || !provider.credential_configured || !provider.endpoint ? "1" : "0";
@@ -270,9 +275,12 @@ for (const form of forms) {
   if (lookupButton) {
     const fields = form.elements, status = form.querySelector("[data-openrouter-prices-status]");
     const prices = ["input_usd_per_million", "output_usd_per_million"];
-    let lookupSequence = 0, catalogSequence = 0, debounce = null;
+    let lookupSequence = 0, catalogSequence = 0, debounce = null, lastAutoModel = null;
     async function lookupPrices(automatic = false) {
-      const model = fields.model.value.trim(), sequence = ++lookupSequence;
+      const model = fields.model.value.trim();
+      if (automatic && lastAutoModel === model) return;
+      lastAutoModel = model;
+      const sequence = ++lookupSequence;
       if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9][A-Za-z0-9_.:-]*$/.test(model)) {
         status.textContent = "Enter or select a complete provider/model ID.";
         return;
@@ -301,26 +309,44 @@ for (const form of forms) {
     }
     lookupButton.addEventListener("click", () => lookupPrices());
     fields.model.addEventListener("change", () => {
-      if (fields.model.value.trim() !== fields.model.dataset.initial) lookupPrices(true);
+      if (fields.model.value.trim() !== fields.model.dataset.initial || lastAutoModel !== null) lookupPrices(true);
+    });
+    const list = form.querySelector("[data-openrouter-model-list]");
+    const modelListStatus = document.querySelector("#openrouter-model-list-status");
+    async function loadCatalog(query) {
+      const sequence = ++catalogSequence;
+      if (list.dataset.locked === "1") return;
+      modelListStatus.textContent = "Loading public models.";
+      try {
+        const response = await fetch("/api/admin/openrouter-models", {
+          method: "POST", headers: {"Content-Type": "application/json", "X-CSRF-Token": csrfToken},
+          body: JSON.stringify({query})
+        });
+        if (!response.ok) throw new Error("Model catalog unavailable.");
+        const result = await response.json();
+        if (sequence !== catalogSequence || list.dataset.locked === "1" || (query && fields.model.value.trim() !== query)) return;
+        list.replaceChildren(new Option("Choose a model", ""), ...result.models.map(id => new Option(id, id)));
+        if (result.models.includes(fields.model.value.trim())) list.value = fields.model.value.trim();
+        modelListStatus.textContent = result.models.length ? "Choose a model or refine the search above." : "No matching models. Enter an exact ID to look up prices.";
+      } catch (_) {
+        if (sequence === catalogSequence) modelListStatus.textContent = "Model catalog unavailable. Manual entry still works.";
+      }
+    }
+    form.closest("details").addEventListener("toggle", () => {
+      if (form.closest("details").open && list.options.length === 1 && list.dataset.locked === "0") loadCatalog("");
     });
     fields.model.addEventListener("input", () => {
       clearTimeout(debounce);
-      const query = fields.model.value.trim(), sequence = ++catalogSequence;
+      ++catalogSequence;
+      const query = fields.model.value.trim();
+      if (!query) { loadCatalog(""); return; }
       if (query.length < 3 || query.length > 80) return;
-      debounce = setTimeout(async () => {
-        try {
-          const response = await fetch("/api/admin/openrouter-models", {
-            method: "POST", headers: {"Content-Type": "application/json", "X-CSRF-Token": csrfToken},
-            body: JSON.stringify({query})
-          });
-          if (!response.ok) return;
-          const result = await response.json();
-          if (sequence !== catalogSequence || fields.model.value.trim() !== query) return;
-          document.querySelector("#openrouter-models").replaceChildren(...result.models.map(id => {
-            const option = document.createElement("option"); option.value = id; return option;
-          }));
-        } catch (_) { /* Manual entry remains usable if the public catalog is unavailable. */ }
-      }, 450);
+      debounce = setTimeout(() => loadCatalog(query), 450);
+    });
+    list.addEventListener("change", () => {
+      if (!list.value || list.dataset.locked === "1") return;
+      fields.model.value = list.value;
+      lookupPrices(true);
     });
   }
   form.querySelector("[data-save-url]")?.addEventListener("click", async event => {

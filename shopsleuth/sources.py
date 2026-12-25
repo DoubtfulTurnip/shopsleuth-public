@@ -47,7 +47,7 @@ def provider_json(url, *, params=None, headers=None, body=None, deadline=7):
 
 def openrouter_models(query):
     from .settings import MODEL
-    data = provider_json("https://openrouter.ai/api/v1/models", params={"q": query, "limit": 12})
+    data = provider_json("https://openrouter.ai/api/v1/models", params={"q": query, "limit": 12} if query else {"limit": 12})
     rows = data.get("data")
     if not isinstance(rows, list):
         raise ValueError("Model catalog unavailable.")
