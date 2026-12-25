@@ -87,7 +87,7 @@ def render(name, config, url, blocked, reserve):
         headers["Authorization"] = "Bearer " + config["secret"]
     request = {"url": url}
     if firecrawl:
-        request.update(formats=["rawHtml"], timeout=12000)
+        request.update(formats=["rawHtml"], timeout=18000)
     version = config.get("api_version", "v2") if firecrawl else None
     if firecrawl and version not in ("v1", "v2"):
         raise RenderingUnavailable
@@ -96,11 +96,15 @@ def render(name, config, url, blocked, reserve):
     # retries. No bot-solving, traffic-masking or browser scripting parameters.
     pool = urllib3.PoolManager(cert_reqs="CERT_REQUIRED")
     response = None
-    deadline = time.monotonic() + 16
+    # A cold self-hosted browser may take over 13 seconds to start and
+    # render; keep local calls bounded, and retain the hosted cost/time bound.
+    total = 15 if cloud else 23
+    read_timeout = 13 if cloud else 20
+    deadline = time.monotonic() + total + 1
     try:
         response = pool.request("POST", endpoint + path, body=json.dumps(request).encode(),
                                 headers=headers, redirect=False, retries=False,
-                                timeout=urllib3.Timeout(connect=3, read=13, total=15),
+                                timeout=urllib3.Timeout(connect=3, read=read_timeout, total=total),
                                 preload_content=False, decode_content=False)
         if response.status in (401, 403, 429, 451) or response.headers.get("cf-mitigated", "").strip().lower() == "challenge":
             raise RenderingRefused

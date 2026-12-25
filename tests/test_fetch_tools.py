@@ -92,6 +92,8 @@ class FetchToolTests(TestCase):
             pool.return_value.request.return_value = provider_result(URL, 200)
             self.assertEqual(renderers.render("firecrawl", config, URL, (), None), PAGE)
             self.assertEqual(pool.return_value.request.call_args.args[1], config["endpoint"] + "/v2/scrape")
+            self.assertEqual(json.loads(pool.return_value.request.call_args.kwargs["body"])["timeout"], 18000)
+            self.assertEqual(pool.return_value.request.call_args.kwargs["timeout"].total, 23)
             pool.return_value.request.return_value = provider_result(URL, 200)
             self.assertEqual(renderers.render("firecrawl", config | {"api_version": "v1"}, URL, (), None), PAGE)
             self.assertEqual(pool.return_value.request.call_args.args[1], config["endpoint"] + "/v1/scrape")
