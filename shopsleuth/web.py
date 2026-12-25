@@ -177,7 +177,7 @@ def create_app(settings=None):
                 return jsonify(profile.read_profile(database, key, owner, secret))
             return jsonify(profile.save_profile(database, key, owner, secret, request.get_json(silent=True)))
         except InvalidSettings as error:
-            return jsonify(error=str(error)), 400
+            return jsonify(error.response()), 400
         except RevisionConflict:
             return jsonify(error="Profile changed. Reload before saving again."), 409
         except (SettingsUnavailable, sqlite3.Error):
@@ -247,17 +247,14 @@ def create_app(settings=None):
     def admin_openrouter_models():
         if not has_admin_access():
             abort(403)
-        import re
         from .sources import openrouter_models
         document = request.get_json(silent=True)
-        if (not isinstance(document, dict) or set(document) != {"query"}
-                or not isinstance(document["query"], str)
-                or (document["query"] and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:/ -]{2,79}", document["query"]))):
-            return jsonify(error="Enter at least three model-name characters."), 400
+        if not isinstance(document, dict) or set(document) != {"refresh"} or type(document["refresh"]) is not bool:
+            return jsonify(error="Invalid catalog request."), 400
         try:
-            return jsonify(models=openrouter_models(document["query"]))
+            return jsonify(models=openrouter_models(document["refresh"]))
         except Exception:
-            return jsonify(error="Model catalog unavailable. Enter the model ID manually."), 502
+            return jsonify(error="Model catalog unavailable. Try refreshing again shortly."), 502
 
     @app.post("/api/admin/openrouter-pricing")
     def admin_openrouter_pricing():
@@ -315,10 +312,10 @@ def create_app(settings=None):
     def admin_direct_models():
         if not has_admin_access():
             abort(403)
-        from .sources import direct_model_catalog, ollama_model_catalog
+        from .sources import synced_direct_models
         from .settings import saved_direct_ai_secret
         body = request.get_json(silent=True)
-        if not isinstance(body, dict) or set(body) != {"provider"} or body["provider"] not in ("openai", "groq", "ollama"):
+        if not isinstance(body, dict) or set(body) not in ({"provider"}, {"provider", "refresh"}) or body["provider"] not in ("openai", "groq", "ollama") or type(body.get("refresh", False)) is not bool:
             return jsonify(error="Choose a supported direct AI provider."), 400
         try:
             name = body["provider"]
@@ -329,15 +326,39 @@ def create_app(settings=None):
                 endpoint = settings["providers"]["ollama"]["endpoint"]
                 if not endpoint:
                     return jsonify(error="Configure an approved local-only Ollama endpoint first."), 400
-                return jsonify(models=ollama_model_catalog(endpoint))
+                return jsonify(models=synced_direct_models(name, endpoint, body.get("refresh", False)))
             key = saved_direct_ai_secret(database, app.config["SHOPSLEUTH_SETTINGS_KEY"], name)
             if not key:
                 return jsonify(error="Save the provider's global credential before loading models."), 400
-            return jsonify(models=direct_model_catalog(name, key))
+            return jsonify(models=synced_direct_models(name, key, body.get("refresh", False)))
         except (SettingsUnavailable, sqlite3.Error):
             return jsonify(error="Encrypted settings are unavailable."), 503
         except Exception:
             return jsonify(error="Provider model listing unavailable. You can still enter a model manually."), 502
+
+    @app.post("/api/admin/provider-test")
+    def admin_provider_test():
+        if not has_admin_access():
+            abort(403)
+        from .provider_probe import PROVIDERS, QUOTA, ProbeConfiguration, probe
+        body = request.get_json(silent=True)
+        if (not isinstance(body, dict) or set(body) not in ({"provider"}, {"provider", "confirmed"})
+                or body["provider"] not in PROVIDERS):
+            return jsonify(error="Choose a supported provider."), 400
+        name = body["provider"]
+        if name in QUOTA and body.get("confirmed") is not True:
+            return jsonify(error="Confirm the test first. It may consume provider quota."), 400
+        try:
+            return jsonify(message=probe(database, app.config["SHOPSLEUTH_SETTINGS_KEY"], name))
+        except ProbeConfiguration as exc:
+            return jsonify(error=str(exc)), 400
+        except (SettingsUnavailable, sqlite3.Error):
+            return jsonify(error="Encrypted settings are unavailable."), 503
+        except Exception:
+            message = "Connection test failed. Check the saved configuration, authentication and network access."
+            if name in QUOTA:
+                message += " The attempt may count toward provider quota."
+            return jsonify(error=message), 502
 
     @app.get("/api/admin/fetch-health")
     def admin_fetch_health():
@@ -362,7 +383,7 @@ def create_app(settings=None):
         try:
             return jsonify(save_settings(database, key, request.get_json(silent=True)))
         except InvalidSettings as error:
-            return jsonify(error=str(error)), 400
+            return jsonify(error.response()), 400
         except RevisionConflict:
             return jsonify(error="Settings changed. Reload before saving again."), 409
         except SettingsUnavailable:

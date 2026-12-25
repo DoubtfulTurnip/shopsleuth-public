@@ -1,5 +1,7 @@
 # ShopSleuth identity controls
 
+Admin → Users and sign-in groups all OIDC settings into provider and client credentials, sign-in options, roles and access, and an expandable discovery and recovery section. The user directory is below these groups. Locked values remain visible in disabled fields beside their controlling deployment variable; credential secrets remain write-only.
+
 In Admin → Users and sign-in, a successful app sign-in records a safe profile label (or “App user”), local reference, member/admin role and last sign-in time. Identity provider directory permissions are not required. Accounts that have never signed in are not shown. A recorded role is historical; Authentik still owns group membership and live authorization. Email, provider subject, token and raw group claims are not exposed.
 
 If `OIDC_ALLOWED_GROUPS` is set, it owns the member access setting and the controls are disabled. If it is unset, `OIDC_ALLOWED_MEMBER_GROUPS` supplies the deployment-approved upper bound and default, and Admin can narrow member access within it. This is checked on new sign-ins and does not revoke existing sessions. Administrators must still meet the original deployment requirements, and cannot be promoted through this screen.
@@ -9,7 +11,7 @@ The ordinary `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET` environment variables are
 In WebUI mode, to rotate the existing Authentik client without replacing live sign-in while staging a draft:
 
 1. Keep the existing issuer and callback. Enter a replacement client ID and secret and save a draft. Values are encrypted; the secret is never returned.
-2. Use **Verify with Authentik**. The app uses its existing callback with a separate state and PKCE flow and requires the same administrator account, issuer and subject.
+2. Use **Verify with provider**. The app uses its existing callback with a separate state and PKCE flow and requires the same administrator account, issuer and subject.
 3. Return to ShopSleuth and confirm **Activate verified draft** within ten minutes. The authorizing administrator must activate it. A failure, expired test or discarded draft has no effect on active sign-in.
 
 When changing client IDs, verify that admitted members retain stable subject identifiers at the provider. Otherwise their existing job ownership will not carry across; the trial detects subject changes only for the verifying administrator. If possible, rotate the secret without changing the registered ID. Keep the deployment credentials valid where the provider permits.
@@ -19,7 +21,7 @@ For recovery, set `OIDC_USE_DEPLOYMENT_ONLY=1` in the web deployment and restart
 
 ## Protocol options and trust boundaries
 
-Under **OpenID Connect options**, scopes and the login prompt may be managed independently of client credentials. `OIDC_SCOPE` (space-separated, mandatory `openid profile`, optional `email` and `groups`) and `OIDC_PROMPT` (empty for the provider default, or `login` to request fresh authentication) own their respective fields whenever present in deployment. Remove a variable and redeploy to make its field editable. Blank `OIDC_SCOPE` is invalid; blank `OIDC_PROMPT` explicitly selects and locks the provider default.
+Under **OpenID Connect → Sign-in options**, scopes and the login prompt may be managed independently of client credentials. `OIDC_SCOPE` (space-separated, mandatory `openid profile`, optional `email` and `groups`) and `OIDC_PROMPT` (empty for the provider default, or `login` to request fresh authentication) own their respective fields whenever present in deployment. Remove a variable and redeploy to make its field editable. Blank `OIDC_SCOPE` is invalid; blank `OIDC_PROMPT` explicitly selects and locks the provider default.
 
 Save a protocol draft, verify through the same pinned issuer as the same administrator, then explicitly activate the verified draft within ten minutes. The draft uses the **currently active client** without copying its deployment credential into the draft. Group claims remain mandatory; the trial fails if the provider does not return the administrator's expected identity and groups. The provider default prompt is exercised through a forced-login trial for fresh proof. A changed client, changed deployment policy or changed protocol configuration invalidates a previous proof. Current sign-ins and accepted groups are unchanged while staging. The recovery override ignores WebUI protocol and client/group changes.
 

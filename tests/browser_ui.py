@@ -52,10 +52,11 @@ def exercise(browser, base, width, height, output):
                 .reduce((sum, v, i) => sum + v * [.2126,.7152,.0722][i],0);
             const pairs = [['--ink','--canvas'],['--muted','--canvas'],['--ink','--surface'],
               ['--muted','--surface'],['--muted','--panel'],['--muted','--field'],['--link','--panel'],
-              ['--action-ink','--action'],['--action-ink','--action-hover'],['--failure-dot','--failure']];
-            return pairs.map(([a,b]) => [a,b,(Math.max(lum(a),lum(b))+.05)/(Math.min(lum(a),lum(b))+.05)]);
+              ['--action-ink','--action'],['--action-ink','--action-hover'],['--failure-dot','--failure'],
+              ['--field-border','--field',3],['--focus','--canvas',3],['--focus','--surface',3]];
+            return pairs.map(([a,b,min]) => [a,b,(Math.max(lum(a),lum(b))+.05)/(Math.min(lum(a),lum(b))+.05),min || 4.5]);
         }""")
-        assert all(ratio >= 4.5 for _, _, ratio in ratios), ratios
+        assert all(ratio >= minimum for _, _, ratio, minimum in ratios), ratios
     contrast()
     if output:
         page.screenshot(path=str(output / f"signedout-{width}.png"), full_page=True, animations="disabled")
@@ -71,24 +72,34 @@ def exercise(browser, base, width, height, output):
         open_appearance().get_by_label("Colour mode").select_option(mode)
 
     def set_accent(accent):
-        open_appearance().get_by_label("Accent colour").select_option(accent)
+        open_appearance().get_by_label("Colour palette").select_option(accent)
 
     def accent_value():
         return page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--action').trim()")
 
     assert scheme() == "dark", "Dark mode must be the default"
+    # Motion preferences must remove animation and transition durations.
+    page.emulate_media(reduced_motion="reduce")
+    assert page.locator(".checker").evaluate("el => getComputedStyle(el).animationDuration === '0s'")
+    assert page.get_by_role("link", name="Sign in with Authentik").evaluate("el => getComputedStyle(el).transitionDuration === '0s'")
+    page.emulate_media(reduced_motion="no-preference")
     accent_values = {"dark": set(), "light": set()}
+    canvas_values = {"dark": set(), "light": set()}
     for mode in ("dark", "light"):
         set_mode(mode)
         assert scheme() == mode
-        for accent in ("sage", "blue", "amber", "plum"):
+        for accent in ("sage", "blue", "amber", "evergreen", "plum"):
             set_accent(accent)
             accent_values[mode].add(accent_value())
+            canvas_values[mode].add(page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--canvas').trim()"))
+            if output:
+                page.screenshot(path=str(output / f"palette-{accent}-{mode}-{width}.png"), full_page=True, animations="disabled")
             contrast()
             assert page.evaluate("document.documentElement.scrollWidth === window.innerWidth")
-    assert all(len(values) == 4 for values in accent_values.values())
+    assert all(len(values) == 5 for values in accent_values.values())
+    assert all(len(values) == 5 for values in canvas_values.values())
     page.reload()
-    expect(open_appearance().get_by_label("Accent colour")).to_have_value("plum")
+    expect(open_appearance().get_by_label("Colour palette")).to_have_value("plum")
     expect(open_appearance().get_by_label("Colour mode")).to_have_value("light")
     page.keyboard.press("Escape")
     expect(page.locator("#appearance-picker")).not_to_have_attribute("open", "")
@@ -147,7 +158,8 @@ def exercise(browser, base, width, height, output):
     expect(page.get_by_role("status")).to_contain_text("Report ready")
     expect(page.get_by_role("link", name="View report")).to_have_attribute("href", "#headline")
     expect(page.get_by_text("Insufficient information", exact=True)).to_be_visible()
-    expect(page.get_by_text("The retailer rate limited this request (HTTP 429).")).to_be_visible()
+    expect(page.get_by_text("The retailer rate limited this request (HTTP 429).", exact=False).first).to_be_visible()
+    expect(page.get_by_text("The shop is limiting requests. This does not tell us whether it is safe.")).to_be_visible()
     assert page.locator("#report").bounding_box()["y"] < page.locator(".community-stats").bounding_box()["y"]
     page.get_by_role("link", name="View report").click()
     expect(page.locator("#headline")).to_be_focused()
@@ -234,8 +246,8 @@ def exercise(browser, base, width, height, output):
     expect(page.get_by_role("heading", name="Feedback", exact=True)).to_be_visible()
     if output:
         page.screenshot(path=str(output / f"feedback-{width}.png"), full_page=True, animations="disabled")
-    page.get_by_label("Summary").fill("Synthetic feedback " + str(width))
-    page.get_by_label("Description").fill("Fixture only.")
+    page.get_by_label("Short title").fill("Synthetic feedback " + str(width))
+    page.get_by_label("What happened, or what would help?").fill("Fixture only.")
     page.get_by_role("button", name="Send feedback").click()
     expect(page.get_by_role("heading", name="Synthetic feedback " + str(width))).to_be_visible()
     page.goto(base + "/admin/reports")
@@ -291,7 +303,9 @@ def exercise(browser, base, width, height, output):
     assert page.request.get(base + "/api/admin/settings").json()["providers"]["browserless"]["endpoint_draft"] == other_endpoint
     firecrawl.get_by_label("Service URL").fill("https://example.invalid")
     firecrawl.get_by_role("button", name="Save Firecrawl").click()
-    expect(firecrawl.locator(".provider-save-status")).to_contain_text("Your unsaved inputs remain here.")
+    expect(firecrawl.locator(".provider-save-status")).to_contain_text("No changes were saved")
+    expect(firecrawl.get_by_label("Service URL")).to_have_attribute("aria-invalid","true")
+    expect(firecrawl.locator(".field-error")).to_contain_text("deployment-approved")
     expect(firecrawl.get_by_label("Service URL")).to_have_value("https://example.invalid")
     firecrawl.get_by_label("Service URL").fill(endpoint)
     page.reload()
@@ -350,20 +364,41 @@ def exercise(browser, base, width, height, output):
     ollama.get_by_role("button", name="Save Ollama (local)").click()
     dialog.get_by_role("button", name="Switch provider").click()
     expect(page.locator("#settings-status")).to_contain_text("Configure a fixed private Ollama endpoint")
+    openrouter = page.locator("details:has(form[data-provider='openrouter'])")
+    catalog = [f"example/model-{i:04}" for i in range(350)] + ["example/sample"]
+    page.route("**/api/admin/openrouter-models", lambda route: route.fulfill(json={"models": catalog}))
+    openrouter.locator("summary").click()
+    model = openrouter.get_by_label("Available models")
+    expect(model.locator("option")).to_have_count(352)
+    search = openrouter.get_by_label("Filter models")
+    search.fill("0349")
+    expect(model.locator("option[value='example/model-0349']")).to_have_count(1)
+    search.fill("zz-no-match")
+    expect(model.locator("option[value='example/model-0349']")).to_have_count(0)
+    search.fill("")
+    expect(model.locator("option[value='example/model-0349']")).to_have_count(1)
     if width < 700:
-        openrouter = page.locator("details:has(form[data-provider='openrouter'])")
-        page.route("**/api/admin/openrouter-models", lambda route: route.fulfill(json={"models":["example/sample"]}))
-        openrouter.locator("summary").click()
-        openrouter.get_by_label("Replace credential").fill("synthetic-ui-key")
+        credential = openrouter.get_by_label("Replace credential")
+        credential.fill("synthetic-ui-key")
+        price = openrouter.get_by_label("Input price", exact=False)
+        price.fill("wrong")
+        price.blur()
+        expect(price).to_have_attribute("aria-invalid","true")
+        expect(openrouter.locator(".field-error")).to_be_visible()
+        openrouter.get_by_role("button", name="Save configuration only").click()
+        expect(openrouter.locator(".provider-save-status")).to_contain_text("Correct the highlighted")
+        expect(credential).to_have_value("synthetic-ui-key")
+        price.fill("")
+        expect(price).not_to_have_attribute("aria-invalid","true")
         openrouter.get_by_role("checkbox", name="Enable this provider").check()
         openrouter.get_by_role("button", name="Save OpenRouter").click()
         expect(openrouter.locator(".provider-save-status")).to_contain_text("Required before enabling")
+        expect(price).to_have_attribute("aria-invalid","true")
         openrouter.get_by_role("button", name="Save configuration only").click()
         expect(openrouter.locator(".provider-status")).to_contain_text("Credential: set")
         expect(openrouter.get_by_role("checkbox", name="Enable this provider")).not_to_be_checked()
         with patch("shopsleuth.sources.provider_json", return_value={"data": {"id": "example/sample", "pricing": {"prompt": "0.0000001", "completion": "0.0000003"}}}) as lookup:
-            model = openrouter.get_by_label("Model", exact=True)
-            model.fill("example")
+            search.fill("sample")
             expect(openrouter.get_by_label("Available models").locator("option[value='example/sample']")).to_have_count(1)
             openrouter.get_by_label("Available models").select_option("example/sample")
             expect(model).to_have_value("example/sample")
@@ -377,6 +412,22 @@ def exercise(browser, base, width, height, output):
         openrouter.get_by_role("button", name="Remove credential and disable provider").click()
         dialog.get_by_role("button", name="Remove and disable").click()
         expect(openrouter.locator(".provider-state")).to_have_text("Off")
+    snapshot = page.request.get(base + "/api/admin/settings").json()
+    assert page.request.post(base + "/api/admin/settings", headers={"X-CSRF-Token": CSRF},
+        data={"revision": snapshot["revision"], "providers": {"openai": {"secret": "fixture-direct-key"}}}).ok
+    direct = page.locator("details:has(form[data-provider='openai'])")
+    page.route("**/api/admin/direct-models", lambda route: route.fulfill(json={"models":["gpt-example", "gpt-another"]}))
+    page.reload()
+    page.get_by_role("link", name="Search & AI").click()
+    direct.locator("summary").click()
+    expect(direct.get_by_label("Available models").locator("option[value='gpt-example']")).to_have_count(1)
+    expect(direct.get_by_label("Model", exact=True)).not_to_be_editable()
+    direct.get_by_label("Available models").select_option("gpt-example")
+    expect(direct.get_by_label("Model", exact=True)).to_have_value("gpt-example")
+    expect(direct.get_by_label("Input price", exact=False)).to_have_value("")
+    direct.get_by_role("button", name="Remove credential and disable provider").click()
+    dialog.get_by_role("button", name="Remove and disable").click()
+    expect(direct.locator(".provider-status")).to_contain_text("Credential: not set")
     brave = page.locator("details:has(form[data-provider='brave'])")
     brave.locator("summary").click()
     brave.get_by_label("Replace credential").fill("synthetic-ui-key")
@@ -427,13 +478,18 @@ def exercise(browser, base, width, height, output):
     expect(page.get_by_role("heading", name="ShopSleuth users")).to_be_visible()
     expect(page.locator("#identity-users")).to_contain_text("Test Shopper")
     expect(page.locator("#identity-users")).to_contain_text("Member")
+    expect(page.locator("#oidc-issuer")).to_have_value("https://auth.example/application/o/shop/")
+    expect(page.locator("#oidc-issuer")).to_be_disabled()
+    expect(page.locator("#oidc-callback")).to_be_disabled()
+    expect(page.locator("#oidc-admin-groups")).to_be_disabled()
+    expect(page.get_by_role("textbox", name="Client ID", exact=True)).to_be_enabled()
     expect(page.locator("#oidc-active")).to_contain_text("fixture")
-    page.get_by_role("textbox", name="Replacement client ID").fill("draft-fixture")
-    page.get_by_label("Replacement client secret").fill("synthetic-ui-secret")
+    page.get_by_role("textbox", name="Client ID").fill("draft-fixture")
+    page.get_by_label("Client secret", exact=True).fill("synthetic-ui-secret")
     page.get_by_role("button", name="Save draft").click()
     expect(page.locator("#oidc-draft")).to_contain_text("draft-fixture")
     expect(page.get_by_role("button", name="Activate verified draft")).to_be_disabled()
-    expect(page.get_by_label("Replacement client secret")).to_have_value("")
+    expect(page.get_by_label("Client secret", exact=True)).to_have_value("")
     expect(page.locator("#oidc-active")).to_contain_text("fixture")
     page.get_by_role("button", name="Discard draft").click()
     dialog.get_by_role("button", name="Discard draft").click()
@@ -448,6 +504,33 @@ def exercise(browser, base, width, height, output):
     page.get_by_role("button", name="Discard protocol draft").click()
     dialog.get_by_role("button", name="Discard protocol", exact=True).click()
     expect(page.locator("#oidc-protocol-draft")).to_have_text("No protocol draft.")
+    if output:
+        page.screenshot(path=str(output / f"identity-{width}.png"), full_page=True)
+    with patch.dict(app.config, {"OIDC_CLIENT_ID": "env-client", "OIDC_CLIENT_SECRET": "synthetic-env-secret",
+                                 "OIDC_SCOPE": "openid profile groups", "OIDC_PROMPT": "",
+                                 "ALLOWED_GROUPS": ("users",)}):
+        page.reload()
+        expect(page.locator("#oidc-client-id")).to_have_value("env-client")
+        expect(page.locator("#oidc-client-id")).to_be_disabled()
+        expect(page.locator("#oidc-secret")).to_be_disabled()
+        expect(page.locator("#oidc-secret")).to_have_value("")
+        expect(page.locator("#oidc-client-source")).to_contain_text("OIDC_CLIENT_ID")
+        expect(page.locator("#oidc-secret-source")).to_contain_text("OIDC_CLIENT_SECRET")
+        expect(page.locator("#oidc-scope-groups")).to_be_checked()
+        expect(page.locator("#oidc-scope-groups")).to_be_disabled()
+        expect(page.locator("#oidc-scope-source")).to_contain_text("OIDC_SCOPE")
+        expect(page.locator("#oidc-prompt")).to_be_disabled()
+        expect(page.locator("#oidc-prompt-source")).to_contain_text("OIDC_PROMPT")
+        expect(page.locator("#identity-group-options input").first).to_be_disabled()
+        expect(page.locator("#oidc-groups-source")).to_contain_text("OIDC_ALLOWED_GROUPS")
+        assert "synthetic-env-secret" not in page.content()
+        page.get_by_text("4. Discovery and recovery (deployment settings)").click()
+        expect(page.locator("#oidc-discovery")).to_be_disabled()
+        expect(page.locator("#oidc-recovery")).to_have_value("fixture")
+        assert page.evaluate("document.documentElement.scrollWidth === window.innerWidth")
+        if output:
+            page.screenshot(path=str(output / f"identity-env-{width}.png"), full_page=True)
+
     assert page.evaluate("document.documentElement.scrollWidth === window.innerWidth")
     assert not failures, failures
     with patch.dict(os.environ, {"SHOPSLEUTH_MAX_ACTIVE_JOBS": "29",

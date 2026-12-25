@@ -36,7 +36,7 @@ def exercise(browser, base, width, name):
     card.locator('input[name="secret"]').fill(KEY)
     card.locator('button[type="submit"]').click()
     expect(card.locator(".provider-save-status")).to_have_text("Settings saved.")
-    card.get_by_role("button", name="Load models").click()
+    expect(card.get_by_role("button", name="Refresh model list")).to_be_visible()
     expect(card.get_by_label("Available models")).to_be_enabled()
     card.get_by_label("Available models").select_option(MODELS[name])
     expect(card.locator('input[name="model"]')).to_have_value(MODELS[name])

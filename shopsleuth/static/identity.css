@@ -7,3 +7,14 @@
 .identity-users small { color: var(--muted); }
 @media (max-width: 34rem) { .identity-users li { grid-template-columns: minmax(0, 1fr); } }
 .identity-panel input:disabled, .identity-panel button:disabled { opacity: .6; cursor: not-allowed; }
+
+.identity-nav { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: 1rem; }
+.identity-nav a { min-height: 44px; }
+.identity-fields { display: grid; gap: .35rem; min-width: 0; }
+.identity-fields input, .identity-panel form input:not([type=checkbox]) { width: 100%; min-width: 0; max-width: 100%; }
+.identity-fields .field-help, .identity-panel .field-help { margin: 0 0 .6rem; overflow-wrap: anywhere; }
+.identity-fields input:disabled { opacity: .65; cursor: not-allowed; }
+.identity-panel :is(input,select):disabled { cursor: not-allowed; opacity: .65; }
+.identity-deployment summary { cursor: pointer; font-weight: 600; }
+.identity-deployment[open] summary { margin-bottom: 1rem; }
+#oidc-title, #users { scroll-margin-top: 6rem; }

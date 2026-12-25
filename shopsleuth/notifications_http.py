@@ -24,7 +24,7 @@ def register(app, database, has_admin_access):
                 return jsonify(notifications.read(database, key))
             return jsonify(notifications.save(database, key, request.get_json(silent=True)))
         except InvalidSettings as error:
-            return jsonify(error=str(error)), 400
+            return jsonify(error.response()), 400
         except RevisionConflict:
             return jsonify(error="Settings changed. Reload before saving again."), 409
         except SettingsUnavailable:

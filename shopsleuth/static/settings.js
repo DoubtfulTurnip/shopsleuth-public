@@ -141,6 +141,10 @@ function show(settings) {
     for (const field of editableFields) {
       const input = form.elements[field];
       if (!input) continue;
+      if (field === "model" && input.matches("[data-openrouter-model-list]") && provider.model &&
+          !Array.from(input.options).some(option => option.value === provider.model)) {
+        input.add(new Option(provider.model + " (saved model)", provider.model));
+      }
       input.value = field === "endpoint" && provider.endpoint_draft ? provider.endpoint_draft : provider[field] ?? "";
       input.dataset.initial = input.value;
     }
@@ -160,6 +164,8 @@ function show(settings) {
     if (directPicker) {
       directPicker.disabled = form.elements.model.disabled || directPicker.options.length < 2;
       directPicker.dataset.locked = directPicker.disabled ? "1" : "0";
+      form.dataset.catalogConfigured = (form.dataset.provider === "ollama" ? Boolean(provider.endpoint) : provider.credential_configured) ? "1" : "0";
+      directPicker.dispatchEvent(new Event("direct-sync"));
     }
     const probe = form.querySelector("[data-probe]");
     if (probe) {
@@ -174,6 +180,11 @@ function show(settings) {
     if (modelList) {
       modelList.dataset.locked = !settings.editable || Boolean(provider.locked.model) ? "1" : "0";
       modelList.disabled = modelList.dataset.locked === "1";
+      for (const control of form.querySelectorAll("[data-openrouter-filter], [data-openrouter-refresh]")) {
+        control.dataset.locked = modelList.dataset.locked;
+        control.disabled = modelList.disabled;
+      }
+      modelList.dispatchEvent(new Event("catalog-sync"));
     }
     const cloudTest = form.querySelector("[data-cloud-test]");
     if (cloudTest) {
@@ -208,7 +219,13 @@ async function settingsRequest(options) {
     throw new Error("Admin access is unavailable or expired. Sign out and back in.");
   }
   const body = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(body.error || "The settings request failed.");
+  if (!response.ok) {
+    const error = new Error(body.error || "The settings request failed.");
+    error.fields = body.fields || {};
+    error.provider = body.provider;
+    error.status = response.status;
+    throw error;
+  }
   return body;
 }
 
@@ -235,6 +252,7 @@ function fetchForms() {
 for (const form of forms) {
   form.addEventListener("submit", async event => {
     event.preventDefault();
+    fieldFeedback.clearForm(form);
     const enabled = form.elements.enabled;
     const changes = collectProviderChanges(form);
     if (!Object.keys(changes).length) {
@@ -244,13 +262,17 @@ for (const form of forms) {
     }
     if (["openrouter", "openai", "groq"].includes(form.dataset.provider) && changes.enabled === true) {
       const f = form.elements;
-      const missing = [];
-      if (!f.secret.value && f.secret.dataset.configured !== "true") missing.push("API credential");
+      const missing = [], invalid = {};
+      if (!f.secret.value && f.secret.dataset.configured !== "true") {missing.push("API credential"); invalid.secret = "Save a valid API credential before enabling.";}
       for (const [field, label] of [["model", "model identifier"], ["input_usd_per_million", "input price"], ["output_usd_per_million", "output price"], ["max_estimated_usd", "positive cost cap"]]) {
-        if (!f[field].value.trim() || (field === "max_estimated_usd" && !(Number(f[field].value) > 0))) missing.push(label);
+        if (!f[field].value.trim() || (field === "max_estimated_usd" && !(Number(f[field].value) > 0 && Number(f[field].value) <= .02))) {
+          missing.push(label);
+          invalid[field] = field === "max_estimated_usd" ? "Enter a positive cap of at most $0.02." : "Enter the required " + label + ".";
+        }
       }
       if (missing.length) {
         form.querySelector(".provider-save-status").textContent = "Required before enabling: " + missing.join(", ") + ". Use Save configuration only to keep your draft.";
+        fieldFeedback.show(form, invalid);
         return;
       }
     }
@@ -268,9 +290,11 @@ for (const form of forms) {
     await saveProvider(form, changes, disabling || switchesAI || replacesCredential || clearsEndpoint);
   });
   form.querySelector("[data-save-openrouter-draft]")?.addEventListener("click", async () => {
+    fieldFeedback.clearForm(form);
     const changes = collectProviderChanges(form);
     delete changes.enabled;
     const localStatus = form.querySelector(".provider-save-status");
+    if (!form.reportValidity()) { localStatus.textContent = "Correct the highlighted settings, then save again."; return; }
     if (!Object.keys(changes).length) { localStatus.textContent = "No configuration changes to save."; return; }
     const replacing = Boolean(changes.secret && form.elements.secret.dataset.configured === "true");
     if (replacing && !await confirmAction("Replace credential?", "The saved configuration will be overwritten.", "Confirm change")) return;
@@ -280,14 +304,14 @@ for (const form of forms) {
   if (lookupButton) {
     const fields = form.elements, status = form.querySelector("[data-openrouter-prices-status]");
     const prices = ["input_usd_per_million", "output_usd_per_million"];
-    let lookupSequence = 0, catalogSequence = 0, debounce = null, lastAutoModel = null;
+    let lookupSequence = 0, lastAutoModel = null;
     async function lookupPrices(automatic = false) {
       const model = fields.model.value.trim();
       if (automatic && lastAutoModel === model) return;
       lastAutoModel = model;
       const sequence = ++lookupSequence;
       if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9][A-Za-z0-9_.:-]*$/.test(model)) {
-        status.textContent = "Enter or select a complete provider/model ID.";
+        status.textContent = "Choose a model from the catalog.";
         return;
       }
       // Never silently carry an old model's editable prices over to a new model.
@@ -317,42 +341,63 @@ for (const form of forms) {
       if (fields.model.value.trim() !== fields.model.dataset.initial || lastAutoModel !== null) lookupPrices(true);
     });
     const list = form.querySelector("[data-openrouter-model-list]");
+    const filter = form.querySelector("[data-openrouter-filter]");
+    const refresh = form.querySelector("[data-openrouter-refresh]");
     const modelListStatus = document.querySelector("#openrouter-model-list-status");
-    async function loadCatalog(query) {
-      const sequence = ++catalogSequence;
-      if (list.dataset.locked === "1") return;
-      modelListStatus.textContent = "Loading public models.";
+    let catalog = null, loading = false, failed = false;
+    function renderCatalog() {
+      if (!catalog) return;
+      const selected = list.value;
+      const query = filter.value.trim().toLowerCase();
+      const matches = catalog.filter(id => id.toLowerCase().includes(query));
+      const displayed = [...matches];
+      if (selected && !displayed.includes(selected)) displayed.unshift(selected);
+      list.replaceChildren(new Option("Choose a model", ""), ...displayed.map(id => {
+        const option = new Option(id, id);
+        if (!catalog.includes(id)) {
+          option.text = id + " (saved model — not in catalog)";
+          option.disabled = true;
+        }
+        return option;
+      }));
+      list.value = selected;
+      modelListStatus.textContent = (failed ? "Refresh unavailable. Showing last loaded catalog. " : "") +
+        matches.length + " of " + catalog.length + " models shown." +
+        (selected && !catalog.includes(selected) ? " Saved model is not in the current catalog; choose another to replace it." : "");
+    }
+    async function loadCatalog(force = false) {
+      if (loading || list.dataset.locked === "1") return;
+      loading = true;
+      refresh.disabled = true;
+      modelListStatus.textContent = "Loading public model catalog.";
       try {
         const response = await fetch("/api/admin/openrouter-models", {
           method: "POST", headers: {"Content-Type": "application/json", "X-CSRF-Token": csrfToken},
-          body: JSON.stringify({query})
+          body: JSON.stringify({refresh: force})
         });
-        if (!response.ok) throw new Error("Model catalog unavailable.");
         const result = await response.json();
-        if (sequence !== catalogSequence || list.dataset.locked === "1" || (query && fields.model.value.trim() !== query)) return;
-        list.replaceChildren(new Option("Choose a model", ""), ...result.models.map(id => new Option(id, id)));
-        if (result.models.includes(fields.model.value.trim())) list.value = fields.model.value.trim();
-        modelListStatus.textContent = result.models.length ? "Choose a model or refine the search above." : "No matching models. Enter an exact ID to look up prices.";
+        if (!response.ok) throw new Error("Model catalog unavailable.");
+        catalog = result.models;
+        failed = false;
+        renderCatalog();
       } catch (_) {
-        if (sequence === catalogSequence) modelListStatus.textContent = "Model catalog unavailable. Manual entry still works.";
+        failed = true;
+        if (catalog) renderCatalog();
+        else modelListStatus.textContent = "Model catalog unavailable. Saved configuration is unchanged. Refresh to retry.";
+      } finally {
+        loading = false;
+        refresh.disabled = refresh.dataset.locked === "1";
       }
     }
     form.closest("details").addEventListener("toggle", () => {
-      if (form.closest("details").open && list.options.length === 1 && list.dataset.locked === "0") loadCatalog("");
+      if (form.closest("details").open) loadCatalog();
     });
-    fields.model.addEventListener("input", () => {
-      clearTimeout(debounce);
-      ++catalogSequence;
-      const query = fields.model.value.trim();
-      if (!query) { loadCatalog(""); return; }
-      if (query.length < 3 || query.length > 80) return;
-      debounce = setTimeout(() => loadCatalog(query), 450);
+    list.addEventListener("catalog-sync", () => {
+      if (catalog) renderCatalog();
+      else if (form.closest("details").open) loadCatalog();
     });
-    list.addEventListener("change", () => {
-      if (!list.value || list.dataset.locked === "1") return;
-      fields.model.value = list.value;
-      lookupPrices(true);
-    });
+    filter.addEventListener("input", renderCatalog);
+    refresh.addEventListener("click", () => loadCatalog(true));
   }
   form.querySelector("[data-save-url]")?.addEventListener("click", async event => {
     if (event.currentTarget.disabled) return;
@@ -409,7 +454,16 @@ document.querySelector("#save-all-fetch-settings").addEventListener("click", asy
     status.textContent = "Fetch tier settings saved.";
   } catch (error) {
     status.textContent = error.message + " No changes were saved. Check each provider; use Save URL only for a draft.";
-    for (const form of selected) if (form.elements.secret) form.elements.secret.value = "";
+    for (const form of selected) {
+      if (form.elements.secret && error.status !== 400) form.elements.secret.value = "";
+      restoreForm(form);
+    }
+    const failed = selected.find(form => form.dataset.provider === error.provider);
+    if (failed) {
+      failed.closest("details").open = true;
+      failed.querySelector(".provider-save-status").textContent = error.message;
+      fieldFeedback.show(failed, error.fields);
+    }
   } finally {
     for (const form of selected) restoreForm(form);
     button.disabled = false;
@@ -420,6 +474,8 @@ async function saveProvider(form, changes, confirmed = false) {
   if (providerSaving) return;
   providerSaving = true;
   const localStatus = form.querySelector(".provider-save-status");
+  let validationError = null;
+  fieldFeedback.clearForm(form);
   for (const control of form.elements) control.disabled = true;
   localStatus.textContent = statusText.textContent = "Saving settings.";
   try {
@@ -432,10 +488,12 @@ async function saveProvider(form, changes, confirmed = false) {
     show(settings);
     localStatus.textContent = statusText.textContent = "Settings saved.";
   } catch (error) {
-    localStatus.textContent = statusText.textContent = error.message + (changes.secret ? " Re-enter the credential before retrying." : " Your unsaved inputs remain here.");
+    validationError = error.status === 400 ? error : null;
+    localStatus.textContent = statusText.textContent = error.message + (validationError ? " No changes were saved; correct the highlighted settings." : " Your non-secret unsaved inputs remain here.");
   } finally {
-    if (form.elements.secret) form.elements.secret.value = "";
+    if (form.elements.secret && !validationError) form.elements.secret.value = "";
     restoreForm(form);
+    if (validationError) fieldFeedback.show(form, validationError.fields);
     providerSaving = false;
   }
 }
@@ -446,6 +504,8 @@ async function saveAppLimits(changes, form = appForm, status = appStatus, messag
     status.textContent = "No settings changed.";
     return;
   }
+  let validationError = null;
+  fieldFeedback.clearForm(form);
   for (const control of form.elements) control.disabled = true;
   status.textContent = "Saving settings.";
   try {
@@ -458,8 +518,10 @@ async function saveAppLimits(changes, form = appForm, status = appStatus, messag
     status.textContent = message;
   } catch (error) {
     status.textContent = error.message;
+    validationError = error;
   } finally {
     if (revision !== null) restoreForm(form);
+    if (validationError) fieldFeedback.show(form, validationError.fields);
   }
 }
 
@@ -686,25 +748,57 @@ for (const form of forms) {
       clearStalePrices();
     }
   });
-  button.addEventListener("click", async () => {
-    button.disabled = true;
-    picker.disabled = true;
+  let loading = false, pendingSync = false;
+  const model = form.elements.model;
+  async function loadModels(force = false) {
+    if (loading) { pendingSync = true; return; }
+    if (model.disabled || form.dataset.catalogConfigured !== "1") {
+      picker.replaceChildren(new Option("Save the provider configuration first", ""));
+      picker.disabled = true;
+      picker.dataset.locked = "1";
+      model.readOnly = false;
+      return;
+    }
+    loading = true;
+    button.disabled = picker.disabled = true;
+    model.readOnly = true;
+    picker.replaceChildren(new Option("Loading models", ""));
     notice.textContent = "Loading provider models.";
     try {
       const response = await fetch("/api/admin/direct-models", {
         method: "POST", headers: {"Content-Type":"application/json", "X-CSRF-Token": csrfToken},
-        body: JSON.stringify({provider: form.dataset.provider})
+        body: JSON.stringify({provider: form.dataset.provider, refresh: force})
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || "Model listing unavailable.");
+      if (pendingSync) return;
+      const present = result.models.includes(model.value);
       picker.replaceChildren(new Option("Select a listed model", ""),
         ...result.models.map(model => new Option(model, model)));
-      picker.disabled = form.elements.model.disabled || result.models.length === 0;
+      if (present) picker.value = model.value;
+      picker.disabled = model.disabled || result.models.length === 0;
       picker.dataset.locked = picker.disabled ? "1" : "0";
+      model.readOnly = result.models.length > 0 && (!model.value || present);
       notice.textContent = result.models.length
-        ? (form.dataset.provider === "ollama" ? "Select a locally installed model." : "Select a listed model or enter one manually. Check current pricing and JSON-mode compatibility before enabling.")
+        ? (form.dataset.provider === "ollama" ? "Select a locally installed model." : "Select a listed model. Check current pricing and JSON-mode compatibility before enabling.") +
+          (!model.readOnly ? " Saved model was not listed; manual entry remains available." : "")
         : "No candidate models returned. Enter a supported model manually.";
-    } catch (error) { notice.textContent = error.message; }
-    finally { button.disabled = button.dataset.locked === "1"; }
+    } catch (error) {
+      model.readOnly = false;
+      picker.replaceChildren(new Option("Model listing unavailable", ""));
+      picker.dataset.locked = "1";
+      notice.textContent = error.message;
+    } finally {
+      loading = false;
+      button.disabled = button.dataset.locked === "1";
+      if (pendingSync) { pendingSync = false; loadModels(); }
+    }
+  }
+  button.addEventListener("click", () => loadModels(true));
+  form.closest("details").addEventListener("toggle", () => {
+    if (form.closest("details").open) loadModels();
+  });
+  picker.addEventListener("direct-sync", () => {
+    if (form.closest("details").open) loadModels();
   });
 }

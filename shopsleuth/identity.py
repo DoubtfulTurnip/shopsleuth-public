@@ -161,7 +161,7 @@ def protocol_update(state, config, action, document, owner):
                 except ValueError as error:
                     raise InvalidSettings(str(error)) from None
             elif value not in Config.PROMPTS:
-                raise InvalidSettings("Choose provider default or require sign-in.")
+                raise InvalidSettings("Choose provider default or require sign-in.", field="oidc-prompt")
             else:
                 clean[field] = value
         state["protocol_candidate"] = {"id": secrets.token_hex(12), "changes": clean,
@@ -217,9 +217,9 @@ def update(path, config, document, owner):
         elif action == "stage":
             client, secret = document["client_id"], document["client_secret"]
             if not isinstance(client, str) or not re.fullmatch(r"[A-Za-z0-9._~-]{1,128}", client):
-                raise InvalidSettings("Enter a valid OIDC client ID.")
+                raise InvalidSettings("Enter a valid OIDC client ID.", field="oidc-client-id")
             if not isinstance(secret, str) or not re.fullmatch(r"[!-~]{8,512}", secret):
-                raise InvalidSettings("Enter the replacement OIDC client secret.")
+                raise InvalidSettings("Enter the replacement OIDC client secret.", field="oidc-secret")
             state["candidate"] = {"id": secrets.token_hex(12), "client_id": client, "client_secret": secret}
         elif action == "discard":
             state.pop("candidate", None)

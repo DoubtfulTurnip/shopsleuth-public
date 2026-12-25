@@ -94,6 +94,22 @@ class AdminSettingsTests(unittest.TestCase):
         self.assertEqual(self.save(1, {"brave": {"enabled": False, "clear_secret": True}}).status_code, 200)
         self.assertFalse(self.read().json["providers"]["brave"]["credential_configured"])
 
+    def test_invalid_field_feedback_identifies_provider_and_preserves_atomic_draft(self):
+        self.login(["users", "admins"])
+        result = self.save(0, {"openrouter": {"secret": FIXTURE_TOKEN, "input_usd_per_million": "wrong"}})
+        self.assertEqual(result.status_code, 400)
+        self.assertEqual(result.json["provider"], "openrouter")
+        self.assertIn("input_usd_per_million", result.json["fields"])
+        self.assertNotIn(FIXTURE_TOKEN.encode(), result.data)
+        self.assertEqual(self.read().json["revision"], 0)
+        self.assertFalse(self.read().json["providers"]["openrouter"]["credential_configured"])
+        result = self.save(0, {"browserless_cloud": {"monthly_limit": 0}})
+        self.assertEqual(result.json["provider"], "browserless_cloud")
+        self.assertIn("monthly_limit", result.json["fields"])
+        result = self.client.post("/api/admin/settings", json={"revision":0,"app":{"max_active_jobs":0}}, headers=self.csrf)
+        self.assertEqual(result.status_code, 400)
+        self.assertIn("max_active_jobs", result.json["fields"])
+
     def test_unknown_keys_bad_types_and_unbounded_budget_rejected(self):
         self.login(["users", "admins"])
         self.assertEqual(self.save(0, {"oidc": {"issuer": "https://invalid.example"}}).status_code, 400)
@@ -154,14 +170,22 @@ class AdminSettingsTests(unittest.TestCase):
         self.login(["users", "admins"])
         route = "/api/admin/openrouter-models"
         fixture = {"data": [{"id": "example/sample"}, {"id": "https://invalid.example"},
-                            {"id": "example/sample"}, {"id": "example/another"}]}
-        with patch("shopsleuth.sources.provider_json", return_value=fixture) as query:
-            response = self.client.post(route, json={"query": "example"}, headers=self.csrf)
+                            {"id": "example/sample"}] + [{"id": f"example/model-{i:04}"} for i in range(350)]}
+        with patch("shopsleuth.sources._catalog_ids", None), patch("shopsleuth.sources._catalog_at", float("-inf")), patch("shopsleuth.sources._catalog_attempt", float("-inf")), patch("shopsleuth.sources.provider_json", return_value=fixture) as query:
+            response = self.client.post(route, json={"refresh": False}, headers=self.csrf)
             self.assertEqual(response.status_code, 200)
-            self.assertEqual(response.json["models"], ["example/sample", "example/another"])
-            query.assert_called_once_with("https://openrouter.ai/api/v1/models", params={"q": "example", "limit": 12})
-            self.assertEqual(self.client.post(route, json={"query": "x"}, headers=self.csrf).status_code, 400)
-            self.assertEqual(self.client.post(route, json={"query": "example", "secret": FIXTURE_TOKEN}, headers=self.csrf).status_code, 400)
+            self.assertEqual(len(response.json["models"]), 351)
+            self.assertIn("example/model-0349", response.json["models"])
+            query.assert_called_once_with("https://openrouter.ai/api/v1/models", maximum=16 * 1024 * 1024, deadline=12)
+            self.assertEqual(self.client.post(route, json={"refresh": False}, headers=self.csrf).json, response.json)
+            self.assertEqual(self.client.post(route, json={"refresh": True}, headers=self.csrf).json, response.json)
+            self.assertEqual(query.call_count, 1)
+            self.assertEqual(self.client.post(route, json={"refresh": 1}, headers=self.csrf).status_code, 400)
+            self.assertEqual(self.client.post(route, json={"refresh": False, "secret": FIXTURE_TOKEN}, headers=self.csrf).status_code, 400)
+            with patch("shopsleuth.sources.time.monotonic", return_value=10**12):
+                self.assertEqual(self.client.post(route, json={"refresh": True}, headers=self.csrf).status_code, 200)
+                self.assertEqual(query.call_count, 2)
+
 
     def test_openrouter_public_price_lookup_does_not_send_key_or_change_settings(self):
         self.login(["users", "admins"])

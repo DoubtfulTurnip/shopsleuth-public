@@ -8,10 +8,15 @@ async function api(path, body, confirmed = false) {
     method:"POST", headers:{"Content-Type":"application/json","X-CSRF-Token":csrf,...(confirmed ? {"X-Confirm-Destructive":"yes"} : {})}, body:JSON.stringify(body)
   });
   const result = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(result.error || ({
-    rate_limited:"Wait one minute before another test.", not_configured:"Save a complete configuration first.",
-    failed:"Test could not be delivered. Check the destination and credentials."
-  }[result.outcome] || "Unable to complete this action. Sign in again if needed."));
+  if (!response.ok) {
+    const error = new Error(result.error || ({
+      rate_limited:"Wait one minute before another test.", not_configured:"Save a complete configuration first.",
+      failed:"Test could not be delivered. Check the destination and credentials."
+    }[result.outcome] || "Unable to complete this action. Sign in again if needed."));
+    error.fields = result.fields || {};
+    error.status = response.status;
+    throw error;
+  }
   return result;
 }
 function show(value) {
@@ -92,8 +97,14 @@ for (const form of forms) {
 async function save(form, changes, confirmed) {
   if (busy) return;
   busy=true;
+  fieldFeedback.clearForm(form);
+  let validationError = null;
   try {show(await api(base,{revision:data.revision,channel:form.dataset.channel,changes},confirmed));statusLine.textContent="Settings saved.";}
-  catch (error) {statusLine.textContent=error.message;}
-  finally {form.elements.secret.value="";busy=false;}
+  catch (error) {
+    statusLine.textContent=error.message;
+    if (error.status === 400) validationError = error;
+    fieldFeedback.show(form,error.fields);
+  }
+  finally {if (!validationError) form.elements.secret.value="";busy=false;}
 }
 api(base).then(value=>{show(value); statusLine.textContent="";}).catch(error=>statusLine.textContent=error.message);

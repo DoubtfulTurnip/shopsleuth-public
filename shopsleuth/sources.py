@@ -1,9 +1,14 @@
 """Optional evidence sources. Provider secrets never reach the browser."""
 import json
+import hashlib
+import hmac
+import secrets
+from collections import OrderedDict
 import math
 import os
 import re
 import time
+from threading import Lock
 from urllib.parse import urlsplit
 
 import requests
@@ -13,10 +18,9 @@ from .fetch import normalise
 from .settings import CLOUD_AI_FIELDS, KEYS, valid_model_field
 
 
-def provider_json(url, *, params=None, headers=None, body=None, deadline=7):
+def provider_json(url, *, params=None, headers=None, body=None, deadline=7, maximum=1024 * 1024):
     method = "POST" if body is not None else "GET"
     expires = time.monotonic() + deadline + 3
-    maximum = 1024 * 1024
     with requests.Session() as session:
         session.trust_env = False
         request_headers = {"Accept-Encoding": "identity", **(headers or {})}
@@ -46,22 +50,43 @@ def provider_json(url, *, params=None, headers=None, body=None, deadline=7):
     return data
 
 
-def openrouter_models(query):
+# OpenRouter's public /models endpoint returns the text-output catalog by default.
+# Fetch once per process per TTL; no credentials or user queries are sent upstream.
+MODEL_CATALOG_TTL = 900
+MODEL_CATALOG_REFRESH_MIN = 15
+_catalog_lock = Lock()
+_catalog_ids = None
+_catalog_at = float("-inf")
+_catalog_attempt = float("-inf")
+
+
+def openrouter_models(refresh=False):
     from .settings import MODEL
-    data = provider_json("https://openrouter.ai/api/v1/models", params={"q": query, "limit": 12} if query else {"limit": 12})
-    rows = data.get("data")
-    if not isinstance(rows, list):
-        raise ValueError("Model catalog unavailable.")
-    ids = []
-    for row in rows[:100]:
-        if not isinstance(row, dict):
-            continue
-        model = row.get("id")
-        if isinstance(model, str) and len(model) <= 128 and MODEL.fullmatch(model) and model not in ids:
-            ids.append(model)
-        if len(ids) == 12:
-            break
-    return ids
+    global _catalog_ids, _catalog_at, _catalog_attempt
+    with _catalog_lock:
+        now = time.monotonic()
+        if _catalog_ids is not None and (
+            (not refresh and now - _catalog_at < MODEL_CATALOG_TTL)
+            or (refresh and now - _catalog_at < MODEL_CATALOG_REFRESH_MIN)
+        ):
+            return list(_catalog_ids)
+        if now - _catalog_attempt < MODEL_CATALOG_REFRESH_MIN:
+            raise ValueError("Catalog refresh temporarily limited.")
+        _catalog_attempt = now
+        data = provider_json("https://openrouter.ai/api/v1/models", maximum=16 * 1024 * 1024, deadline=12)
+        rows = data.get("data")
+        if not isinstance(rows, list):
+            raise ValueError("Model catalog unavailable.")
+        ids = {
+            row["id"] for row in rows if isinstance(row, dict)
+            and isinstance(row.get("id"), str) and len(row["id"]) <= 128
+            and MODEL.fullmatch(row["id"])
+        }
+        if not ids:
+            raise ValueError("Model catalog unavailable.")
+        _catalog_ids = tuple(sorted(ids, key=str.casefold))
+        _catalog_at = time.monotonic()
+        return list(_catalog_ids)
 
 
 def openrouter_pricing(model):
@@ -256,3 +281,40 @@ def direct_model_catalog(name, key):
             continue
         names.add(identifier)
     return sorted(names)[:250]
+
+
+# Process-local, bounded metadata cache. An ephemeral HMAC partitions saved credentials
+# without retaining the secret or a reusable fingerprint. The endpoint identity
+# partitions locally approved Ollama servers; raw responses are never cached.
+_direct_cache = OrderedDict()
+_direct_cache_lock = Lock()
+_direct_cache_salt = secrets.token_bytes(32)
+
+
+def synced_direct_models(name, credential_or_endpoint, refresh=False):
+    if name not in ("openai", "groq", "ollama") or not credential_or_endpoint:
+        return []
+    if name == "ollama" and credential_or_endpoint != ollama.endpoint(credential_or_endpoint):
+        return []
+    digest = hmac.digest(_direct_cache_salt, credential_or_endpoint.encode(), hashlib.sha256)
+    scope = (name, digest)
+    with _direct_cache_lock:
+        now = time.monotonic()
+        cached = _direct_cache.get(scope)
+        if cached:
+            models, timestamp, attempted = cached
+            if models is not None and (
+                (not refresh and now - timestamp < MODEL_CATALOG_TTL)
+                or (refresh and now - timestamp < MODEL_CATALOG_REFRESH_MIN)
+            ):
+                _direct_cache.move_to_end(scope)
+                return list(models)
+            if now - attempted < MODEL_CATALOG_REFRESH_MIN:
+                raise ValueError("Provider model listing temporarily limited.")
+        _direct_cache[scope] = (None, 0, now)
+        _direct_cache.move_to_end(scope)
+        while len(_direct_cache) > 16:
+            _direct_cache.popitem(last=False)
+        models = ollama_model_catalog(credential_or_endpoint) if name == "ollama" else direct_model_catalog(name, credential_or_endpoint)
+        _direct_cache[scope] = (tuple(models), time.monotonic(), now)
+        return list(models)

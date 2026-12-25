@@ -46,9 +46,9 @@ def save_profile(path, key, owner, app_secret, document):
             or not isinstance(document["keys"], dict) or not document["keys"]
             or not set(document["keys"]) <= set(KEYS)):
         raise InvalidSettings("Submit a revision and valid provider credential changes.")
-    for value in document["keys"].values():
+    for name, value in document["keys"].items():
         if value is not None and (not isinstance(value, str) or not re.fullmatch(r"[!-~]{8,512}", value)):
-            raise InvalidSettings("Enter a valid provider credential without whitespace.")
+            raise InvalidSettings("Enter a valid provider credential without whitespace (8–512 characters).", field="secret", provider=name)
     box = cipher(key)
     with connection(path) as db:
         db.execute("BEGIN IMMEDIATE")
