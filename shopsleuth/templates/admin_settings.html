@@ -14,6 +14,7 @@
   <script src="{{ url_for('static', filename='confirm.js') }}" defer></script>
   <script src="{{ url_for('static', filename='field-source.js') }}" defer></script>
   <script src="{{ url_for('static', filename='settings.js') }}" defer></script>
+  <script src="{{ url_for('static', filename='provider-probe.js') }}" defer></script>
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
@@ -133,6 +134,10 @@
       </div>
       <p class="provider-save-status" role="status" aria-live="polite"></p>
       </form>
+      <div class="app-limit-actions">
+        <button type="button" class="secondary" data-provider-probe="{{ name }}">Test connection</button>
+      </div>
+      <p class="field-help" data-provider-probe-status role="status" aria-live="polite">Tests saved configuration only. No AI inference or user data is sent.{% if name in ('brave', 'web_risk') %} One test may use provider quota.{% endif %}</p>
     </details>
     {% endfor %}
     </div></section>
