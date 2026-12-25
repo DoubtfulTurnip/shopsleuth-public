@@ -295,3 +295,12 @@ input:disabled, select:disabled, textarea:disabled { opacity: .68; cursor: not-a
 .source-badge[data-source="default"], .source-badge[data-source="unset"] { color: var(--muted); border-color: var(--line); }
 .source-explanation { flex: 1 1 14rem; min-width: 0; overflow-wrap: anywhere; color: var(--muted); }
 .source-explanation code { font-size: .8rem; color: var(--ink); overflow-wrap: anywhere; }
+
+/* Decorative illustrations stay outside the primary investigation workflow. */
+.landing-editorial { display: none; }
+@media (min-width: 57rem) {
+  .landing-editorial { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: var(--radius); margin-bottom: 1.15rem; }
+}
+.stats-empty-state { display: flex; align-items: center; gap: 1rem; margin-top: .8rem; min-width: 0; }
+.stats-empty-state img { width: 72px; height: 72px; border: 1px solid var(--line); border-radius: var(--control); flex: 0 0 72px; }
+.stats-empty-state .stats-empty { margin: 0; min-width: 0; }

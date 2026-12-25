@@ -38,6 +38,11 @@ def exercise(browser, base, width, height, output):
     page.goto(base)
     expect(page.get_by_role("link", name="Sign in with Authentik")).to_be_visible()
     expect(page.get_by_role("link", name="Feedback", exact=True)).to_have_count(0)
+    if width >= 912:
+        expect(page.locator(".landing-editorial")).to_be_visible()
+        assert page.locator(".landing-editorial").evaluate("img => img.complete && img.naturalWidth > 0")
+    else:
+        expect(page.locator(".landing-editorial")).to_be_hidden()
     assert page.evaluate("document.documentElement.scrollWidth === window.innerWidth")
     def contrast():
         ratios = page.evaluate("""() => {
