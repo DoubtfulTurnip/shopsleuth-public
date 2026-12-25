@@ -7,8 +7,8 @@ const labels = {brave: "Brave Search", web_risk: "Google Web Risk", openrouter: 
 let revision = null;
 let saving = false;
 
-async function request(body, endpoint = "/api/profile") {
-  const options = body ? {method: "POST", headers: {"Content-Type": "application/json", "X-CSRF-Token": csrf}, body: JSON.stringify(body)} : {};
+async function request(body, endpoint = "/api/profile", confirmed = false) {
+  const options = body ? {method: "POST", headers: {"Content-Type": "application/json", "X-CSRF-Token": csrf, ...(confirmed ? {"X-Confirm-Destructive":"yes"} : {})}, body: JSON.stringify(body)} : {};
   const response = await fetch(endpoint, options);
   const result = await response.json();
   if (!response.ok) throw new Error(result.error || "Could not load your profile.");
@@ -36,14 +36,17 @@ function render(data) {
     const save = document.createElement("button");
     save.type = "submit"; save.textContent = "Save key";
     const clear = document.createElement("button");
-    clear.type = "button"; clear.className = "secondary"; clear.textContent = "Remove personal key";
+    clear.type = "button"; clear.className = "danger"; clear.textContent = "Remove personal key";
     clear.disabled = !provider.personal;
     form.append(heading, hint, label, save, " ", clear);
-    form.addEventListener("submit", event => {
+    form.addEventListener("submit", async event => {
       event.preventDefault();
+      if (provider.personal && !await confirmAction("Replace personal key?", "The previously saved credential will be overwritten.", "Replace key")) return;
       change(name, input.value, input);
     });
-    clear.addEventListener("click", () => change(name, null, input));
+    clear.addEventListener("click", async () => {
+      if (await confirmAction("Remove personal key?", "Your investigations will use the administrator’s default, if available.", "Remove key")) change(name, null, input);
+    });
     container.append(form);
   }
 }
@@ -53,7 +56,7 @@ async function change(name, value, input) {
   input.value = "";
   status.textContent = "Saving…";
   try {
-    render(await request({revision, keys: {[name]: value}}));
+    render(await request({revision, keys: {[name]: value}}, "/api/profile", value === null));
     status.textContent = value === null ? "Personal key removed." : "Personal key saved.";
   } catch (error) {
     status.textContent = error.message;
@@ -69,17 +72,23 @@ const saveStatistics = statistics.querySelector("button");
 const statsEndpoint = "/api/profile/statistics";
 request(undefined, statsEndpoint).then(data => {
   participation.checked = data.enabled;
+  participation.dataset.initial = String(data.enabled);
   participation.disabled = false;
   saveStatistics.disabled = false;
   statisticsStatus.textContent = "";
 }).catch(error => { statisticsStatus.textContent = error.message; });
 statistics.addEventListener("submit", async event => {
   event.preventDefault();
+  if (!participation.checked && participation.dataset.initial === "true" &&
+      !await confirmAction("Leave community statistics?", "Your retained contributions will be removed from shared totals. You can opt in again later.", "Remove contributions")) {
+    participation.checked = true; return;
+  }
   saveStatistics.disabled = true;
   statisticsStatus.textContent = "Saving…";
   try {
-    const data = await request({enabled: participation.checked}, statsEndpoint);
+    const data = await request({enabled: participation.checked}, statsEndpoint, !participation.checked);
     participation.checked = data.enabled;
+    participation.dataset.initial = String(data.enabled);
     statisticsStatus.textContent = "Preference saved.";
   } catch(error) {
     statisticsStatus.textContent = error.message;

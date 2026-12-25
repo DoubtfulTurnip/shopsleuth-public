@@ -34,7 +34,7 @@ class NotificationTests(unittest.TestCase):
         })
         self.client = self.app.test_client()
         self.base = "/api/admin/notifications"
-        self.headers = {"X-CSRF-Token": "test-csrf"}
+        self.headers = {"X-CSRF-Token": "test-csrf", "X-Confirm-Destructive": "yes"}
 
     def log_in(self, admin=True):
         sid = "t" * 43

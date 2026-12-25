@@ -11,6 +11,7 @@ from flask.sessions import SessionInterface, SessionMixin
 
 from . import community, feedback, identity as identity_store, identity_http, notifications, notifications_http, profile
 from .config import Config
+from .confirmation import required as confirmation_required
 from .policy import LOGIN_DEFAULT, LOGIN_FIELD, release, semantic_version
 from .db import QueueFull, connection, deployment_health, enqueue, get_job, initialise
 from .fetch import UnsafeURL, normalise
@@ -108,6 +109,17 @@ def create_app(settings=None):
             expected = session.get("csrf")
             if not expected or not secrets.compare_digest(token.encode(), expected.encode()):
                 abort(403)
+            # Keep authorization responses unchanged; only require the marker
+            # for a route the authenticated user may actually invoke.
+            confirmation_endpoints = {
+                "admin_settings", "notification_settings", "notification_test", "profile_settings",
+                "profile_statistics", "admin_identity_settings", "feedback_resolve",
+            }
+            if request.endpoint in confirmation_endpoints and (
+                    not request.path.startswith("/api/admin/") or has_admin_access()):
+                if confirmation_required(request.endpoint, request.get_json(silent=True)):
+                    if request.headers.get("X-Confirm-Destructive") != "yes":
+                        return jsonify(error="Confirm this action before continuing."), 400
         return None
 
     @app.after_request

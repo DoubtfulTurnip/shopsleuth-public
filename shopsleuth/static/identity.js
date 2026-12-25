@@ -6,9 +6,9 @@ let settings = null;
 let usersPage = 1;
 let busy = false;
 
-async function api(path, body) {
+async function api(path, body, confirmed = false) {
   const response = await fetch(path, body === undefined ? {} : {method: "POST",
-    headers: {"Content-Type": "application/json", "X-CSRF-Token": csrf}, body: JSON.stringify(body)});
+    headers: {"Content-Type": "application/json", "X-CSRF-Token": csrf, ...(confirmed ? {"X-Confirm-Destructive":"yes"} : {})}, body: JSON.stringify(body)});
   const data = await response.json().catch(() => ({}));
   if ([401, 403].includes(response.status)) throw new Error("Sign in again with administrator access.");
   if (!response.ok) throw new Error(data.error || "This action could not be completed.");
@@ -52,25 +52,28 @@ function show(data) {
   for (const control of groups.elements) control.disabled = Boolean(data.group_lock);
 }
 
-function mutate(action, extra, message) {
+function mutate(action, extra, message, confirmed = false) {
   if (!settings || busy || (action === "groups" ? settings.group_lock : settings.client_lock)) return;
   busy = true;
   status.textContent = "Saving…";
-  api(base, {revision: settings.revision, action, ...extra})
+  api(base, {revision: settings.revision, action, ...extra}, confirmed)
     .then(data => {show(data); status.textContent = message;})
     .catch(error => {status.textContent = error.message;})
     .finally(() => {busy = false;});
 }
-get("oidc-form").addEventListener("submit", event => {
+get("oidc-form").addEventListener("submit", async event => {
   event.preventDefault();
+  if (settings?.candidate_id && !await confirmAction("Replace saved draft?", "The previous draft and its verification will be discarded.", "Replace draft")) return;
   const field = get("oidc-secret");
   mutate("stage", {client_id: get("oidc-client-id").value.trim(), client_secret: field.value},
-    "Draft saved. Live sign-in is unchanged; verify it with Authentik.");
+    "Draft saved. Live sign-in is unchanged; verify it with Authentik.", true);
   field.value = "";
 });
-get("oidc-discard").addEventListener("click", () => mutate("discard", {}, "Draft discarded."));
-get("oidc-activate").addEventListener("click", () => {
-  if (window.confirm("Activate this verified client for new sign-ins?")) mutate("activate", {}, "Verified client activated.");
+get("oidc-discard").addEventListener("click", async () => {
+  if (await confirmAction("Discard OIDC draft?", "The stored draft credentials and verification will be removed. Current sign-in is unchanged.", "Discard draft")) mutate("discard", {}, "Draft discarded.", true);
+});
+get("oidc-activate").addEventListener("click", async () => {
+  if (await confirmAction("Activate verified OIDC client?", "New sign-ins will use the verified replacement client.", "Activate client")) mutate("activate", {}, "Verified client activated.", true);
 });
 get("oidc-test").addEventListener("click", async () => {
   if (busy || !settings || settings.client_lock) return;
@@ -84,12 +87,14 @@ get("oidc-test").addEventListener("click", async () => {
     busy = false;
   }
 });
-get("identity-groups").addEventListener("submit", event => {
+get("identity-groups").addEventListener("submit", async event => {
   event.preventDefault();
   const groups = Array.from(get("identity-group-options").querySelectorAll("input:checked"), node => node.value);
-  mutate("groups", {groups}, "Member access saved for future sign-ins.");
+  if (await confirmAction("Change member access?", "These changes can remove access for existing members at their next sign-in.", "Save member access")) mutate("groups", {groups}, "Member access saved for future sign-ins.", true);
 });
-get("identity-groups-reset").addEventListener("click", () => mutate("groups", {groups: null}, "Deployment groups restored."));
+get("identity-groups-reset").addEventListener("click", async () => {
+  if (await confirmAction("Restore deployment groups?", "The saved member-group restriction will be removed.", "Restore defaults")) mutate("groups", {groups: null}, "Deployment groups restored.", true);
+});
 
 async function users(page) {
   const report = get("users-status");

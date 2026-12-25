@@ -35,7 +35,7 @@ class FeedbackTest(unittest.TestCase):
         return client
 
     def post(self, client, summary="Useful feature", kind="feature", description="Please add a compact view."):
-        return client.post("/api/feedback", headers={"X-CSRF-Token": "test-csrf"},
+        return client.post("/api/feedback", headers={"X-CSRF-Token": "test-csrf", "X-Confirm-Destructive": "yes"},
                            json={"kind": kind, "summary": summary, "description": description})
 
     def test_submission_visibility_and_notification(self):
@@ -60,7 +60,7 @@ class FeedbackTest(unittest.TestCase):
         identifier = self.post(client).json["id"]
         path = "/api/admin/reports/" + identifier
         body = {"status": "resolved", "resolution": "Fixed in next release.", "revision": 0}
-        headers = {"X-CSRF-Token": "test-csrf"}
+        headers = {"X-CSRF-Token": "test-csrf", "X-Confirm-Destructive": "yes"}
         self.assertEqual(client.post(path, json=body, headers=headers).status_code, 403)
         self.assertEqual(admin.post(path, json=body).status_code, 403)
         self.assertEqual(admin.post(path, json=body, headers=headers).status_code, 200)

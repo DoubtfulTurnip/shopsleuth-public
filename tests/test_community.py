@@ -20,7 +20,7 @@ class CommunityTests(unittest.TestCase):
             "OIDC_CLIENT_ID": "test", "OIDC_CLIENT_SECRET": "test", "ALLOWED_GROUPS": ("users",),
         })
         self.client = self.app.test_client()
-        self.headers = {"X-CSRF-Token": "test"}
+        self.headers = {"X-CSRF-Token": "test", "X-Confirm-Destructive": "yes"}
 
     def sign_in(self, owner):
         sid = "x" * 43
@@ -43,6 +43,9 @@ class CommunityTests(unittest.TestCase):
         self.sign_in("a")
         self.assertEqual(self.client.get("/api/profile/statistics").json, {"enabled": True})
         self.assertEqual(self.client.post("/api/profile/statistics", json={"enabled": False}).status_code, 403)
+        self.assertEqual(self.client.post("/api/profile/statistics", json={"enabled": False},
+                                         headers={"X-CSRF-Token": "test"}).status_code, 400)
+        self.assertTrue(self.client.get("/api/profile/statistics").json["enabled"])
         past = self.add("a", 1, category="ordinary")
         self.assertEqual(self.client.post("/api/profile/statistics", json={"enabled": False},
                                          headers=self.headers).json, {"enabled": False})

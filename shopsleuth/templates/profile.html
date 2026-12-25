@@ -8,13 +8,14 @@
   <meta name="color-scheme" content="dark light">
   <script src="{{ url_for('static', filename='theme.js') }}"></script>
   <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
+  <script src="{{ url_for('static', filename='confirm.js') }}" defer></script>
   <script src="{{ url_for('static', filename='profile.js') }}" defer></script>
 </head>
 <body>
   <header class="topbar">
     <div class="shell topbar-inner">
       <a href="{{ url_for('index') }}" class="brand"><img src="{{ url_for('static', filename='mark.svg') }}" alt="" width="32" height="32">ShopSleuth</a>
-      <nav aria-label="Account and appearance"><a href="{{ url_for('index') }}">Home</a>{% include 'theme_toggle.html' %}</nav>
+      <nav aria-label="Account and appearance"><a class="button nav-action" href="{{ url_for('index') }}">Home</a>{% include 'theme_toggle.html' %}</nav>
     </div>
   </header>
   <main id="main" class="shell report">

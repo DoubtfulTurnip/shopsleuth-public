@@ -11,6 +11,7 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='admin-nav.css') }}">
   <script src="{{ url_for('static', filename='admin-nav.js') }}" defer></script>
+  <script src="{{ url_for('static', filename='confirm.js') }}" defer></script>
   <script src="{{ url_for('static', filename='settings.js') }}" defer></script>
 </head>
 <body>
@@ -18,7 +19,7 @@
   <header class="topbar">
     <div class="shell topbar-inner">
       <a href="{{ url_for('index') }}" class="brand"><img src="{{ url_for('static', filename='mark.svg') }}" alt="" width="32" height="32">ShopSleuth</a>
-      <nav aria-label="Workspace and appearance"><a href="{{ url_for('index') }}">Back to link checker</a>{% include 'theme_toggle.html' %}</nav>
+      <nav aria-label="Workspace and appearance"><a class="button nav-action" href="{{ url_for('index') }}">Back to link checker</a>{% include 'theme_toggle.html' %}</nav>
     </div>
   </header>
   <main class="shell workspace" id="main">
@@ -28,14 +29,20 @@
     </section>
     <div class="admin-layout">
       <nav class="admin-section-nav" aria-label="Settings sections">
-        <a href="#appearance-title" data-section-link="appearance-title">Appearance</a>
-        <a href="#search-tools" data-section-link="search-tools">Search &amp; AI</a>
-        <a href="#retailer-tools" data-section-link="retailer-tools">Retailer fetch tools</a>
-        <a href="#fetch-health" data-section-link="fetch-health">Fetch diagnostics</a>
-        <a href="#deployment-title" data-section-link="deployment-title">Deployment controls</a>
-        <a href="{{ url_for('admin_identity') }}">Users and sign-in</a>
-        <a href="{{ url_for('admin_notifications') }}">Notifications</a>
-        <a href="{{ url_for('feedback_admin') }}">Feedback reports</a>
+        <div class="admin-nav-group"><span>Workspace</span>
+          <a href="#appearance-title" data-section-link="appearance-title">Appearance</a>
+          <a href="#search-tools" data-section-link="search-tools">Search &amp; AI</a>
+        </div>
+        <div class="admin-nav-group"><span>Fetch tiers</span>
+          <a href="#retailer-tools" data-section-link="retailer-tools">Retailer fetch tools</a>
+          <a href="#fetch-health" data-section-link="fetch-health">Fetch diagnostics</a>
+        </div>
+        <div class="admin-nav-group"><span>Administration</span>
+          <a href="#deployment-title" data-section-link="deployment-title">Deployment controls</a>
+          <a href="{{ url_for('admin_identity') }}">Users and sign-in</a>
+          <a href="{{ url_for('admin_notifications') }}">Notifications</a>
+          <a href="{{ url_for('feedback_admin') }}">Feedback reports</a>
+        </div>
       </nav>
       <div class="admin-content">
     <p id="settings-status" role="status" aria-live="polite">Loading settings.</p>
@@ -72,7 +79,7 @@
         <input name="secret" type="password" maxlength="512" autocomplete="new-password" spellcheck="false">
       </label>
       <p>Leave blank to keep the existing credential. It is never displayed.</p>
-      <label><input name="clear_secret" type="checkbox"> Remove credential and disable provider</label>
+
       {% endif %}
       {% if name == 'openrouter' %}
       <label>Model <input name="model" type="text" maxlength="128" placeholder="provider/model"></label>
@@ -81,7 +88,12 @@
       <label>Maximum estimated cost per request (USD, up to 0.02) <input name="max_estimated_usd" type="text" inputmode="decimal" maxlength="13"></label>
       <p>The estimate uses the prices you enter; it is not a provider spending limit. Enabling OpenRouter switches off Ollama.</p>
       {% endif %}
-      <button type="submit">Save {{ title }}</button>
+      <div class="app-limit-actions">
+        <button type="submit">Save {{ title }}</button>
+        <button type="button" class="danger" data-disable>Disable provider</button>
+        {% if name not in ('searxng', 'ollama') %}<button type="button" class="danger" data-remove>Remove credential and disable provider</button>{% endif %}
+      </div>
+      <p class="provider-save-status" role="status" aria-live="polite"></p>
       </form>
     </details>
     {% endfor %}
@@ -95,9 +107,11 @@
       <button type="submit">Save tier order</button>
       <p id="tier-status" role="status"></p>
     </form>
-    <div class="provider-grid">
+    <section class="report renderer-configuration" aria-labelledby="renderer-config-title">
+    <h3 id="renderer-config-title">Fetch tier configuration</h3>
+    <div class="provider-grid renderer-grid">
     {% for name, title in [('firecrawl', 'Firecrawl'), ('browserless', 'Browserless (self-hosted)'), ('browserless_cloud', 'Browserless Cloud')] %}
-    <details class="report provider-card" hidden>
+    <details class="provider-card renderer-card" open hidden>
       <summary><span>{{ title }}</span><span class="provider-state" aria-label="Provider status"></span></summary>
       <form method="post" action="{{ url_for('admin_settings') }}" autocomplete="off" class="integration-settings" data-provider="{{ name }}" hidden>
       <p class="provider-status"></p>
@@ -119,19 +133,26 @@
       <label>Service URL <input name="endpoint" type="url" list="{{ name }}-approved" maxlength="150" placeholder="http://approved-address:port"></label>
       <datalist id="{{ name }}-approved"></datalist>
       <p>Enter a private service URL, or select an approved origin. A draft can be saved before deployment approval. An approved connection test checks the server only; rendering needs separate network isolation and an approved route.</p>
-      <button type="button" class="secondary" data-probe="{{ name }}">Test connection</button>
+      <div class="app-limit-actions"><button type="button" class="secondary" data-save-url>Save URL only</button>
+      <button type="button" class="secondary" data-probe="{{ name }}">Test connection</button></div>
+      <p class="field-help">Save the URL without enabling the provider or changing other settings.</p>
       <p data-probe-status="{{ name }}" role="status">Tests an approved URL, even before saving. No credentials or retailer requests are sent.</p>
       {% endif %}
       <label>Replace credential
         <input name="secret" type="password" maxlength="512" autocomplete="new-password" spellcheck="false">
       </label>
       <p>Leave blank to keep the existing credential. It is never displayed.</p>
-      <label><input name="clear_secret" type="checkbox"> Remove credential and disable provider</label>
-      <button type="submit">Save {{ title }}</button>
+
+      <div class="app-limit-actions">
+        <button type="submit">Save {{ title }}</button>
+        <button type="button" class="danger" data-disable>Disable provider</button>
+        {% if name not in ('searxng', 'ollama') %}<button type="button" class="danger" data-remove>Remove credential and disable provider</button>{% endif %}
+      </div>
+      <p class="provider-save-status" role="status" aria-live="polite"></p>
       </form>
     </details>
     {% endfor %}
-    </div></section>
+    </div></section></section>
     <section class="admin-section" aria-labelledby="fetch-health" data-admin-section="fetch-health">
       <h2 id="fetch-health" tabindex="-1">Fetch diagnostics</h2>
       <section class="report">

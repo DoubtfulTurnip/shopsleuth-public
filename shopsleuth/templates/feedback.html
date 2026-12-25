@@ -9,14 +9,15 @@
   <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='mark.svg') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='feedback.css') }}">
+  <script src="{{ url_for('static', filename='confirm.js') }}" defer></script>
   <script src="{{ url_for('static', filename='feedback.js') }}" defer></script>
 </head>
 <body>
 <a class="skip-link" href="#main">Skip to content</a>
 <header class="topbar"><div class="shell topbar-inner">
   <a class="brand" href="{{ url_for('index') }}"><img src="{{ url_for('static', filename='mark.svg') }}" alt="" width="32" height="32">ShopSleuth</a>
-  <nav aria-label="Workspace and appearance"><a href="{{ url_for('admin_page' if admin else 'index') }}">{{ 'Back to Admin' if admin else 'Link checker' }}</a>
-    {% if admin %}<a href="{{ url_for('feedback_page') }}">My feedback</a>{% elif is_admin %}<a href="{{ url_for('feedback_admin') }}">Admin reports</a>{% endif %}
+  <nav aria-label="Workspace and appearance"><a class="button nav-action" href="{{ url_for('admin_page' if admin else 'index') }}">{{ 'Back to Admin' if admin else 'Link checker' }}</a>
+    {% if admin %}<a class="button nav-action" href="{{ url_for('feedback_page') }}">My feedback</a>{% elif is_admin %}<a class="button nav-action" href="{{ url_for('feedback_admin') }}">Admin reports</a>{% endif %}
     {% include 'theme_toggle.html' %}
   </nav>
 </div></header>
@@ -45,7 +46,7 @@
       <a class="button {{ '' if selected == filter else 'secondary' }}" href="{{ url_for(route_name, filter=filter, order=order) }}"{% if selected == filter %} aria-current="page"{% endif %}>{{ filter|capitalize }}</a>
       {% endfor %}
     </nav>
-    <p><a href="{{ url_for(route_name, filter=selected, order='oldest' if order == 'newest' else 'newest') }}">{{ 'Newest first' if order == 'newest' else 'Oldest first' }} · reverse order</a></p>
+    <p><a class="button secondary" href="{{ url_for(route_name, filter=selected, order='oldest' if order == 'newest' else 'newest') }}">{{ 'Newest first' if order == 'newest' else 'Oldest first' }} · reverse order</a></p>
     {% for item in reports %}
     <article class="report feedback-row">
       <div>

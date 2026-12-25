@@ -6,13 +6,14 @@
 <title>Notifications | ShopSleuth</title>
 <script src="{{ url_for('static', filename='theme.js') }}"></script>
 <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
-<script src="{{ url_for('static', filename='notifications.js') }}" defer></script>
+<script src="{{ url_for('static', filename='confirm.js') }}" defer></script>
+  <script src="{{ url_for('static', filename='notifications.js') }}" defer></script>
 </head>
 <body>
 <a class="skip-link" href="#main">Skip to content</a>
 <header class="topbar"><div class="shell topbar-inner">
 <a class="brand" href="{{ url_for('index') }}"><img src="{{ url_for('static', filename='mark.svg') }}" width="32" height="32" alt="">ShopSleuth</a>
-<nav aria-label="Workspace and appearance"><a href="{{ url_for('admin_page') }}">Back to Admin</a>{% include 'theme_toggle.html' %}</nav>
+<nav aria-label="Workspace and appearance"><a class="button nav-action" href="{{ url_for('admin_page') }}">Back to Admin</a>{% include 'theme_toggle.html' %}</nav>
 </div></header>
 <main id="main" class="shell workspace">
 <header class="admin-intro"><h1>Notifications</h1><p>Optional operational alerts for failed investigations, missing evidence and new user feedback. Notifications contain no customer data; repeated alerts are limited to once per category and channel every 30 minutes.</p></header>
@@ -33,9 +34,9 @@
 <p>Use a stateful Apprise API with destinations already configured on the Apprise server.</p>
 {% endif %}
 <label>{{ 'SMTP password' if channel == 'smtp' else ('Gotify application token' if channel == 'gotify' else 'Apprise configuration key') }} <input name="secret" type="password" maxlength="512" autocomplete="new-password"></label><p class="field-help" data-source="secret"></p>
-<label><input name="clear_secret" type="checkbox"> Remove stored credential</label>
+
 <p class="field-help">Save before testing. A test sends a real message to the saved destination only after you confirm.</p>
-<div class="app-limit-actions"><button type="submit">Save settings</button><button class="secondary test" type="button">Send test notification</button></div>
+<div class="app-limit-actions"><button type="submit">Save settings</button><button class="secondary test" type="button">Send test notification</button><button type="button" class="danger" data-disable>Disable alerts</button><button type="button" class="danger" data-remove>Remove credential and disable alerts</button></div>
 <p class="last-attempt" role="status"></p>
 </form>
 </section>
