@@ -171,3 +171,18 @@ class DirectAITests(unittest.TestCase):
             self.assertEqual(result.status_code, 200)
             self.assertEqual(result.json, {"models": [MODELS["openai"]]})
             call.assert_called_once_with("openai", FIXTURE)
+            self.assertEqual(client.post(route, json={"provider": "openai", "refresh": False}, headers=headers).json, result.json)
+            self.assertEqual(call.call_count, 1)
+
+    def test_direct_sync_is_scoped_to_provider_and_credential(self):
+        from collections import OrderedDict
+        with patch.object(sources, "_direct_cache", OrderedDict()), patch.object(sources, "direct_model_catalog",
+                side_effect=[["gpt-alpha"], ["gpt-beta"], ["groq-alpha"]]) as call:
+            self.assertEqual(sources.synced_direct_models("openai", "fixture-one"), ["gpt-alpha"])
+            self.assertEqual(sources.synced_direct_models("openai", "fixture-one", True), ["gpt-alpha"])
+            self.assertEqual(sources.synced_direct_models("openai", "fixture-two"), ["gpt-beta"])
+            self.assertEqual(sources.synced_direct_models("groq", "fixture-one"), ["groq-alpha"])
+            self.assertEqual(call.call_count, 3)
+            self.assertNotIn("fixture-one", repr(sources._direct_cache))
+            self.assertNotIn("fixture-two", repr(sources._direct_cache))
+
