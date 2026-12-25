@@ -138,7 +138,7 @@
       <div class="app-limit-actions">
         <button type="button" class="secondary" data-provider-probe="{{ name }}">Test connection</button>
       </div>
-      <p class="field-help" data-provider-probe-status role="status" aria-live="polite">Tests saved configuration only. No AI inference or user data is sent.{% if name in ('brave', 'web_risk') %} One test may use provider quota.{% endif %}</p>
+      <p class="field-help" data-provider-probe-status role="status" aria-live="polite">Tests your saved settings. No AI analysis is run and no personal information is sent.{% if name in ('brave', 'web_risk') %} A test may count toward your provider allowance.{% endif %}</p>
     </details>
     {% endfor %}
     </div></section>
@@ -162,19 +162,21 @@
       <label><input name="enabled" type="checkbox"> Enable this provider</label>
 
       {% if name == 'browserless_cloud' %}
-      <label>Region
-        <select name="endpoint">
-          <option value="https://production-sfo.browserless.io">San Francisco (production-sfo.browserless.io)</option>
-          <option value="https://production-lon.browserless.io">London (production-lon.browserless.io)</option>
-          <option value="https://production-ams.browserless.io">Amsterdam (production-ams.browserless.io)</option>
+      <label>Browserless Cloud region
+        <select name="endpoint" required>
+          <option value="https://production-sfo.browserless.io">San Francisco (US West)</option>
+          <option value="https://production-lon.browserless.io">London (UK)</option>
+          <option value="https://production-ams.browserless.io">Amsterdam (Europe)</option>
         </select>
       </label>
+      <p class="field-help">Choose where Browserless runs its browser. Save the region separately if your token and other settings are already saved.</p>
+      <div class="app-limit-actions"><button type="button" class="secondary" data-save-url>Save region only</button></div>
       <label>Monthly request cap (UTC)
         <input name="monthly_limit" type="number" min="1" max="1000" step="1">
       </label>
       <p>This counts ShopSleuth attempts, including failures and connection tests. It is not a limit on Browserless billing units or requests from other apps.</p>
       <p id="cloud-usage" role="status">Loading monthly attempts.</p>
-      <p>Mode: plain HTML content. Hosted proxy and challenge-solving options are not used. A dedicated account token is recommended.</p>
+      <p><strong>Page fetching mode:</strong> Standard browser rendering. Sites that require verification or block access are reported as unavailable; this service does not solve verification challenges or use hosted proxies.</p>
       {% else %}
       <label>Service URL <input name="endpoint" type="url" list="{{ name }}-approved" maxlength="150" placeholder="http://approved-address:port"></label>
       <datalist id="{{ name }}-approved"></datalist>
@@ -182,7 +184,7 @@
       <div class="app-limit-actions"><button type="button" class="secondary" data-save-url>Save URL only</button>
       <button type="button" class="secondary" data-probe="{{ name }}">Test connection</button></div>
       <p class="field-help">Save the URL without enabling the provider or changing other settings.</p>
-      <p data-probe-status="{{ name }}" role="status">Tests service health, not page rendering. Only a saved credential for the exact saved approved URL is used; no retailer requests are sent.</p>
+      <p data-probe-status="{{ name }}" role="status">Checks whether the service is reachable. It does not fetch a shop page.</p>
       {% if name == 'firecrawl' %}
       <label>Firecrawl API version
         <select name="api_version"><option value="v2">v2 (current)</option><option value="v1">v1 (legacy)</option></select>
@@ -195,7 +197,7 @@
       <p>Leave blank to keep the existing credential. It is never displayed.</p>
       {% if name == 'browserless_cloud' %}
       <div class="app-limit-actions"><button type="button" class="secondary" data-cloud-test>Test saved connection</button></div>
-      <p data-cloud-test-status role="status" aria-live="polite">Save the region and token first. The test renders a tiny local HTML sample, not a retailer website, and may consume Browserless units. It does not enable the provider.</p>
+      <p data-cloud-test-status role="status" aria-live="polite">Save the region and token first. The test loads a sample page and may use Browserless units. It does not enable the provider.</p>
       {% endif %}
 
       <div class="app-limit-actions">

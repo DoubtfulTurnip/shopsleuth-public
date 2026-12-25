@@ -1,5 +1,6 @@
 """Local browser fixture for all nine Search and analysis connection tests."""
 import json
+import os
 import sys
 import tempfile
 import threading
@@ -35,12 +36,20 @@ def exercise(browser, base, width):
             button.click()
             expect(page.get_by_role("dialog")).to_contain_text("quota")
             page.get_by_role("button",name="Cancel",exact=True).click()
-            expect(card.locator("[data-provider-probe-status]")).to_contain_text("Tests saved configuration")
+            expect(card.locator("[data-provider-probe-status]")).to_contain_text("Tests your saved settings")
         button.click()
         if name in QUOTA:
             page.get_by_role("button",name="Run test").click()
-        expect(card.locator("[data-provider-probe-status]")).to_have_text("Connection passed (fixture).")
+        expect(card.locator("[data-provider-probe-status]")).to_have_text("Provider is connected. A test request worked.")
         card.locator("summary").click()
+    page.get_by_role("link", name="Retailer fetch tools").click()
+    for name, label in (("firecrawl", "Firecrawl"), ("browserless", "Browserless")):
+        card = page.locator(f"details:has(form[data-provider='{name}'])")
+        if card.locator("summary").count() and not card.evaluate("(el) => el.open"):
+            card.locator("summary").click()
+        card.get_by_role("button", name="Test connection").click()
+        expect(card.locator(f"[data-probe-status='{name}']")).to_have_text(
+            f"{label} is connected. Page fetching has not been tested.")
     assert not errors, errors
     assert page.evaluate("document.documentElement.scrollWidth === window.innerWidth")
     context.close()
@@ -60,11 +69,14 @@ if __name__ == "__main__":
         server = make_server("127.0.0.1", 0, app, ssl_context="adhoc")
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
-            with sync_playwright() as p, patch("shopsleuth.sources.openrouter_models",return_value=[]), patch("shopsleuth.provider_probe.probe",return_value="Connection passed (fixture).") as probe:
+            with sync_playwright() as p, patch("shopsleuth.sources.openrouter_models",return_value=[]), patch("shopsleuth.provider_probe.probe",return_value="Provider is connected. A test request worked.") as probe, \
+                 patch.dict(os.environ, {"SHOPSLEUTH_ISOLATED_RENDERERS":"1", "SHOPSLEUTH_FIRECRAWL_URL":"http://10.9.8.7:3000", "SHOPSLEUTH_BROWSERLESS_URL":"http://10.9.8.8:3000"}), \
+                 patch("shopsleuth.renderers.probe", return_value=200) as renderer_probe:
                 browser = p.chromium.launch(channel="msedge")
                 for width in (390,1440):
                     exercise(browser,f"https://127.0.0.1:{server.server_port}",width)
                 assert probe.call_count == len(PROVIDERS)*2, probe.call_count
-                print("All nine provider-test browser controls verified at 390px and 1440px.")
+                assert renderer_probe.call_count == 4, renderer_probe.call_count
+                print("All nine provider-test controls and both local renderers verified at 390px and 1440px.")
         finally:
             server.shutdown()

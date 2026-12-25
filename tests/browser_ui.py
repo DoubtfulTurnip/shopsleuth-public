@@ -325,7 +325,7 @@ def exercise(browser, base, width, height, output):
     expect(page).to_have_url(base + "/admin/settings#retailer-tools")
     cloud = page.locator("details").filter(has_text="Browserless Cloud")
     expect(cloud.get_by_role("button", name="Save Browserless Cloud")).to_be_enabled()
-    expect(cloud.get_by_text("Credential: not set", exact=False)).to_be_visible()
+    expect(cloud.locator(".provider-status")).to_contain_text("Add an account token before testing.")
     expect(cloud.get_by_role("button", name="Test saved connection")).to_be_disabled()
     # A fixture deployment token is never passed to the external network.
     with patch.dict(os.environ, {"SHOPSLEUTH_BROWSERLESS_CLOUD_TOKEN": "fixture-only"}), \
@@ -334,14 +334,29 @@ def exercise(browser, base, width, height, output):
         test = cloud.get_by_role("button", name="Test saved connection")
         expect(test).to_be_enabled()
         expect(cloud.locator("#cloud-usage")).to_contain_text("ShopSleuth attempts")
+        region = cloud.get_by_label("Browserless Cloud region")
+        expect(region).to_be_enabled()
+        target_region = "https://production-lon.browserless.io" if width < 700 else "https://production-sfo.browserless.io"
+        target_name = "London (UK)" if width < 700 else "San Francisco (US West)"
+        region.select_option(target_region)
+        cloud.get_by_role("button", name="Save region only").click()
+        expect(cloud.locator(".provider-save-status")).to_have_text("Region saved. You can test this connection now.")
+        expect(region).to_have_value(target_region)
+        expect(cloud.locator(".provider-status")).to_contain_text(f"Saved region: {target_name}.")
         test.click()
         expect(page.get_by_role("dialog")).to_contain_text("may consume Browserless account units")
         page.get_by_role("dialog").get_by_role("button", name="Cancel").click()
         probe.assert_not_called()
         test.click()
         page.get_by_role("dialog").get_by_role("button", name="Run test").click()
-        expect(cloud.locator("[data-cloud-test-status]")).to_contain_text("rendered the test HTML successfully")
-        probe.assert_called_once_with("https://production-sfo.browserless.io", "fixture-only")
+        expect(cloud.locator("[data-cloud-test-status]")).to_contain_text("A sample page loaded successfully")
+        probe.assert_called_once_with(target_region, "fixture-only")
+        with patch.dict(os.environ, {"SHOPSLEUTH_BROWSERLESS_CLOUD_URL": "https://production-ams.browserless.io"}):
+            page.reload()
+            expect(region).to_be_disabled()
+            expect(region).to_have_value("https://production-ams.browserless.io")
+            expect(cloud.get_by_role("button", name="Save region only")).to_be_disabled()
+            expect(cloud.locator("#ownership-browserless_cloud-endpoint")).to_contain_text("SHOPSLEUTH_BROWSERLESS_CLOUD_URL")
     # Preserve the preceding navigation-history assertions after reloads.
     page.reload()
     deployment.click()

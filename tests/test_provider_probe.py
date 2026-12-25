@@ -32,8 +32,8 @@ class ProviderProbeTests(unittest.TestCase):
             self.assertEqual(request.call_args.kwargs["headers"], {"Authorization":"Bearer " + KEY})
             self.assertNotIn("body", request.call_args.kwargs)
             self.assertNotIn(KEY, result)
-            self.assertIn("Connection passed", result)
-            self.assertIn("inference", result)
+            self.assertIn("is connected", result)
+            self.assertIn("No AI analysis was run.", result)
 
     @patch("shopsleuth.provider_probe.provider_json")
     def test_fixed_quota_queries_and_header_auth(self, request):
@@ -70,7 +70,7 @@ class ProviderProbeTests(unittest.TestCase):
     @patch("shopsleuth.domain_context.rdap", return_value=[{}])
     def test_keyless_checks_fixed_domain(self, rdap, dns):
         for name in ("dns_context", "rdap_context"):
-            self.assertIn("Connection passed", provider_probe.probe(self.path, self.key, name))
+            self.assertIn("is connected", provider_probe.probe(self.path, self.key, name))
         dns.assert_called_once_with("example.com")
         rdap.assert_called_once_with("example.com")
 
@@ -112,10 +112,13 @@ class ProviderProbeTests(unittest.TestCase):
     def test_local_success_exact_deployment_endpoints(self, request):
         with patch.dict(os.environ, {"SHOPSLEUTH_SEARXNG_URL":"http://192.168.10.10:8080/search"}):
             request.return_value = {"results":[]}
-            self.assertIn("Connection passed",provider_probe.probe(self.path,self.key,"searxng"))
+            self.assertEqual("SearXNG is connected. A test search worked.",provider_probe.probe(self.path,self.key,"searxng"))
             self.assertEqual(request.call_args.args,("http://192.168.10.10:8080/search",))
             self.assertEqual(request.call_args.kwargs["params"]["q"],provider_probe.FIXTURE_QUERY)
         with patch.dict(os.environ, {"SHOPSLEUTH_OLLAMA_LOCAL_ONLY":"1","SHOPSLEUTH_OLLAMA_URL":"http://192.168.10.20:11434","SHOPSLEUTH_OLLAMA_MODEL":"fixture:latest"}):
             request.return_value = {"data":[{"id":"fixture:latest"}]}
-            self.assertIn("saved model is listed",provider_probe.probe(self.path,self.key,"ollama"))
+            self.assertEqual("Ollama is connected. Your selected model is listed. No AI analysis was run.",provider_probe.probe(self.path,self.key,"ollama"))
+            request.return_value = {"data": []}
+            self.assertEqual("Ollama is connected, but your selected model was not found. Choose another model. No AI analysis was run.",provider_probe.probe(self.path,self.key,"ollama"))
+            request.assert_called_with("http://192.168.10.20:11434/v1/models", deadline=5)
             self.assertEqual(request.call_args.args,("http://192.168.10.20:11434/v1/models",))

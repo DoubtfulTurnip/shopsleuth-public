@@ -219,12 +219,40 @@ class AdminSettingsTests(unittest.TestCase):
             probe.assert_not_called()
             response = self.client.post(route, json={"confirmed": True}, headers=self.csrf)
             self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json["message"], "Browserless Cloud is connected. A sample page loaded successfully. This used one monthly request.")
             self.assertNotIn(FIXTURE_TOKEN.encode(), response.data)
             probe.assert_called_once_with("https://production-lon.browserless.io", FIXTURE_TOKEN)
             self.assertFalse(self.read().json["providers"]["browserless_cloud"]["enabled"])
             self.assertEqual(db.fetch_health(self.database)["cloud_requests"], 1)
             self.assertEqual(self.client.post(route, json={"confirmed": True}, headers=self.csrf).status_code, 429)
             probe.assert_called_once()
+
+    def test_cloud_region_can_change_without_replacing_token_or_enabling(self):
+        self.login(["users", "admins"])
+        with patch.dict("os.environ", {}, clear=True):
+            original = self.save(0, {"browserless_cloud": {"secret": FIXTURE_TOKEN, "monthly_limit": 4}})
+            self.assertEqual(original.status_code, 200)
+            for revision, region in enumerate(("https://production-lon.browserless.io", "https://production-ams.browserless.io"), 1):
+                changed = self.save(revision, {"browserless_cloud": {"endpoint": region}})
+                self.assertEqual(changed.status_code, 200)
+                row = changed.json["providers"]["browserless_cloud"]
+                self.assertEqual(row["endpoint"], region)
+                self.assertEqual(row["field_sources"]["endpoint"], "admin")
+                self.assertEqual(row["monthly_limit"], 4)
+                self.assertTrue(row["credential_configured"])
+                self.assertFalse(row["enabled"])
+                with patch("shopsleuth.renderers.cloud_probe", return_value=200) as probe:
+                    response = self.client.post("/api/admin/browserless-cloud-test", json={"confirmed": True}, headers=self.csrf)
+                    self.assertEqual(response.status_code, 200)
+                    self.assertNotIn(FIXTURE_TOKEN.encode(), response.data)
+                    probe.assert_called_once_with(region, FIXTURE_TOKEN)
+            with patch.dict("os.environ", {"SHOPSLEUTH_BROWSERLESS_CLOUD_URL": "https://production-sfo.browserless.io"}):
+                row = self.read().json["providers"]["browserless_cloud"]
+                self.assertEqual(row["locked"]["endpoint"], "SHOPSLEUTH_BROWSERLESS_CLOUD_URL")
+                self.assertEqual(row["endpoint"], "https://production-sfo.browserless.io")
+                self.assertEqual(self.save(3, {"browserless_cloud": {"endpoint": "https://production-lon.browserless.io"}}).status_code, 400)
+            for field in ("mode", "proxy", "proxy_country"):
+                self.assertEqual(self.save(3, {"browserless_cloud": {field: "not-allowed"}}).status_code, 400)
 
     def test_cloud_test_respects_deployment_disabled_cap_even_without_usage(self):
         self.login(["users", "admins"])
@@ -259,7 +287,14 @@ class AdminSettingsTests(unittest.TestCase):
                 self.assertEqual(self.client.post("/api/admin/renderer-probe",json={"provider":"firecrawl"}).status_code, 403)
                 resp = self.client.post("/api/admin/renderer-probe",json={"provider":"firecrawl"}, headers={"X-CSRF-Token":csrf})
                 self.assertEqual(resp.status_code, 200)
+                self.assertEqual(resp.json["message"], "Firecrawl is connected. Page fetching has not been tested.")
+                self.assertEqual(resp.json["http_status"], 200)
                 probe.assert_called_once_with("firecrawl", "http://10.9.8.7:3000")
+            with patch("shopsleuth.renderers.probe", return_value=503):
+                resp = self.client.post("/api/admin/renderer-probe", json={"provider":"firecrawl"}, headers={"X-CSRF-Token":csrf})
+                self.assertEqual(resp.status_code, 502)
+                self.assertEqual(resp.json["error"], "Firecrawl responded but is not ready. Check the service and try again.")
+                self.assertEqual(resp.json["http_status"], 503)
             self.assertEqual(self.save(1, {"firecrawl":{"endpoint":"http://10.9.8.8:3000"}}).status_code, 400)
             with patch.dict("os.environ", {"SHOPSLEUTH_FIRECRAWL_URL": ""}):
                 self.assertEqual(self.save(1, {"firecrawl":{"endpoint":"http://10.9.8.7:3000"}}).status_code, 400)
@@ -294,7 +329,7 @@ class AdminSettingsTests(unittest.TestCase):
                 response = self.client.post("/api/admin/renderer-probe", json={"provider":"firecrawl"}, headers={"X-CSRF-Token":csrf})
                 self.assertEqual(response.status_code, 200)
                 self.assertTrue(response.json["probe_only"])
-                self.assertIn("Rendering remains disabled", response.json["message"])
+                self.assertIn("Page fetching is disabled until network isolation is confirmed.", response.json["message"])
                 probe.assert_called_once_with("firecrawl", endpoint)
             with patch("shopsleuth.renderers.probe", return_value=200) as probe:
                 response = self.client.post("/api/admin/renderer-probe", json={"provider":"firecrawl", "endpoint":endpoint}, headers={"X-CSRF-Token":csrf})
@@ -322,15 +357,22 @@ class AdminSettingsTests(unittest.TestCase):
                 r=self.client.post("/api/admin/renderer-probe",json={"provider":"browserless"},headers=headers)
                 self.assertEqual(r.status_code,200)
                 self.assertNotIn(FIXTURE_TOKEN,r.get_data(as_text=True))
+                self.assertIn("Browserless is connected. Page fetching has not been tested.", r.json["message"])
                 probe.assert_called_once_with("browserless",one,FIXTURE_TOKEN)
             with patch("shopsleuth.renderers.probe",return_value=401) as probe:
                 r=self.client.post("/api/admin/renderer-probe",json={"provider":"browserless","endpoint":two},headers=headers)
                 self.assertEqual(r.status_code,200)
+                self.assertIn("Browserless responded, but a token is required.", r.json["message"])
                 probe.assert_called_once_with("browserless",two)
             with patch("shopsleuth.renderers.probe",return_value=401) as probe:
                 r=self.client.post("/api/admin/renderer-probe",json={"provider":"browserless"},headers=headers)
                 self.assertEqual(r.status_code,502)
                 self.assertNotIn(FIXTURE_TOKEN,r.get_data(as_text=True))
+                self.assertEqual(r.json["error"], "Browserless rejected the saved token. Check the token and try again.")
+            with patch("shopsleuth.renderers.probe", return_value=500):
+                r = self.client.post("/api/admin/renderer-probe", json={"provider":"browserless"}, headers=headers)
+                self.assertEqual(r.status_code, 502)
+                self.assertEqual(r.json["error"], "Browserless responded but is not ready. Check the service and try again.")
 
     def test_ordinary_group_cannot_be_bootstrapped_as_admin(self):
         with self.assertRaises(RuntimeError):
