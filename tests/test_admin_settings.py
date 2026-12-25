@@ -119,6 +119,73 @@ class AdminSettingsTests(unittest.TestCase):
         self.client.delete_cookie("__Host-shopsleuth")
         self.assertIn(self.client.get("/api/admin/fetch-health").status_code, (401, 403))
 
+    def test_openrouter_draft_can_save_key_before_pricing_and_explains_missing_fields(self):
+        self.login(["users", "admins"])
+        with patch.dict("os.environ", {}, clear=True):
+            result = self.save(0, {"openrouter": {"secret": FIXTURE_TOKEN, "model": "example/sample", "enabled": True}})
+            self.assertEqual(result.status_code, 400)
+            self.assertIn("input price", result.json["error"])
+            result = self.save(0, {"openrouter": {"secret": FIXTURE_TOKEN, "model": "example/sample"}})
+            self.assertEqual(result.status_code, 200)
+            info = result.json["providers"]["openrouter"]
+            self.assertTrue(info["credential_configured"])
+            self.assertFalse(info["configured"])
+            self.assertFalse(info["enabled"])
+            self.assertNotIn(FIXTURE_TOKEN.encode(), result.data)
+            result = self.save(1, {"openrouter": {"input_usd_per_million": "0.1", "output_usd_per_million": "0.3", "max_estimated_usd": "0.02", "enabled": True}})
+            self.assertEqual(result.status_code, 200)
+            self.assertTrue(result.json["providers"]["openrouter"]["active"])
+
+    def test_openrouter_public_price_lookup_does_not_send_key_or_change_settings(self):
+        self.login(["users", "admins"])
+        route = "/api/admin/openrouter-pricing"
+        fixture = {"data": {"id": "example/sample", "pricing": {"prompt": "0.000000123", "completion": "0"}}}
+        with patch.dict("os.environ", {"OPENROUTER_API_KEY": FIXTURE_TOKEN}, clear=True), patch("shopsleuth.sources.provider_json", return_value=fixture) as query:
+            self.assertEqual(self.client.post(route, json={"model": "https://invalid.example"}, headers=self.csrf).status_code, 400)
+            query.assert_not_called()
+            result = self.client.post(route, json={"model": "example/sample"}, headers=self.csrf)
+            self.assertEqual(result.status_code, 200)
+            self.assertEqual(result.json["input_usd_per_million"], "0.123")
+            self.assertEqual(result.json["output_usd_per_million"], "0")
+            query.assert_called_once_with("https://openrouter.ai/api/v1/model/example/sample")
+            self.assertNotIn(FIXTURE_TOKEN.encode(), result.data)
+            self.assertEqual(self.read().json["revision"], 0)
+            for price in ("-1", "NaN", "Infinity", "0.123456"):
+                fixture["data"]["pricing"]["prompt"] = price
+                self.assertEqual(self.client.post(route, json={"model": "example/sample"}, headers=self.csrf).status_code, 502)
+
+    def test_cloud_connection_test_requires_admin_confirmation_and_counts_attempts(self):
+        route = "/api/admin/browserless-cloud-test"
+        self.assertEqual(self.client.post(route, json={"confirmed": True}).status_code, 401)
+        self.login(["users", "admins"])
+        with patch.dict("os.environ", {}, clear=True), patch("shopsleuth.renderers.cloud_probe", return_value=200) as probe:
+            self.assertEqual(self.client.post(route, json={"confirmed": True}, headers=self.csrf).status_code, 400)
+            self.assertEqual(self.save(0, {"browserless_cloud": {"endpoint": "https://production-lon.browserless.io", "secret": FIXTURE_TOKEN, "monthly_limit": 1}}).status_code, 200)
+            self.assertIn(b'data-cloud-test', self.client.get("/admin/settings").data)
+            self.assertEqual(self.client.post(route, json={"confirmed": False}, headers=self.csrf).status_code, 400)
+            self.assertEqual(self.client.post(route, json={"confirmed": True, "endpoint": "https://invalid.example"}, headers=self.csrf).status_code, 400)
+            self.assertEqual(self.client.post(route, json={"confirmed": True}).status_code, 403)
+            probe.assert_not_called()
+            response = self.client.post(route, json={"confirmed": True}, headers=self.csrf)
+            self.assertEqual(response.status_code, 200)
+            self.assertNotIn(FIXTURE_TOKEN.encode(), response.data)
+            probe.assert_called_once_with("https://production-lon.browserless.io", FIXTURE_TOKEN)
+            self.assertFalse(self.read().json["providers"]["browserless_cloud"]["enabled"])
+            self.assertEqual(db.fetch_health(self.database)["cloud_requests"], 1)
+            self.assertEqual(self.client.post(route, json={"confirmed": True}, headers=self.csrf).status_code, 429)
+            probe.assert_called_once()
+
+    def test_cloud_connection_rejection_is_redacted_and_still_reserved(self):
+        self.login(["users", "admins"])
+        with patch.dict("os.environ", {"SHOPSLEUTH_BROWSERLESS_CLOUD_TOKEN": FIXTURE_TOKEN}, clear=True), \
+             patch("shopsleuth.renderers.cloud_probe", return_value=401) as probe:
+            response = self.client.post("/api/admin/browserless-cloud-test", json={"confirmed": True}, headers=self.csrf)
+            self.assertEqual(response.status_code, 502)
+            self.assertNotIn(FIXTURE_TOKEN.encode(), response.data)
+            self.assertIn("token", response.json["error"])
+            self.assertEqual(db.fetch_health(self.database)["cloud_requests"], 1)
+            probe.assert_called_once_with("https://production-sfo.browserless.io", FIXTURE_TOKEN)
+
     def test_renderer_url_requires_approved_origin(self):
         self.login(["users", "admins"])
         with patch.dict("os.environ", {"SHOPSLEUTH_ISOLATED_RENDERERS": "1",

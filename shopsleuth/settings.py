@@ -174,6 +174,17 @@ def ai_selection(settings):
     return (next(iter(candidates)) if len(candidates) == 1 else None, len(candidates) > 1)
 
 
+def openrouter_missing(config, overrides=None):
+    labels = {"model": "model identifier", "input_usd_per_million": "input price",
+              "output_usd_per_million": "output price", "max_estimated_usd": "positive cost cap"}
+    missing = [] if secret_for("openrouter", config, overrides) else ["API credential"]
+    for field, label in labels.items():
+        value = model_field(field, config)[0]
+        if not value or (field == "max_estimated_usd" and Decimal(value) <= 0):
+            missing.append(label)
+    return missing
+
+
 def ready(name, config, overrides=None):
     if name == "searxng":
         return bool(endpoint_field(name, config)[0])
@@ -187,8 +198,7 @@ def ready(name, config, overrides=None):
         return False
     if name != "openrouter":
         return True
-    values = {field: model_field(field, config)[0] for field in OPENROUTER_FIELDS}
-    return bool(all(values.values()) and Decimal(values["max_estimated_usd"]) > 0)
+    return not openrouter_missing(config, overrides)
 
 
 def view(revision, settings, editable=True):
@@ -199,7 +209,7 @@ def view(revision, settings, editable=True):
     for name in PROVIDER_NAMES:
         config = settings.get(name, {})
         enabled = is_enabled(name, config)
-        configured = ready(name, config) if name in ("searxng", "ollama") or name in renderers.LABELS else bool(secret_for(name, config))
+        configured = ready(name, config) if name in ("searxng", "ollama", "openrouter") or name in renderers.LABELS else bool(secret_for(name, config))
         record = {
             "enabled": editable and enabled,
             "configured": editable and configured,
@@ -216,6 +226,7 @@ def view(revision, settings, editable=True):
         if name == "ollama":
             record["model"], fields["model"] = ollama_model(config)
         if name == "openrouter":
+            record["missing"] = openrouter_missing(config)
             for field in OPENROUTER_FIELDS:
                 record[field], fields[field] = model_field(field, config)
         if name in LOCAL_ENDPOINTS or name == "browserless_cloud":
@@ -256,7 +267,7 @@ def read_settings(path, key):
 
 def saved_renderer_probe_secret(path, key, name, endpoint):
     """Use the global credential only for its saved, still-approved origin."""
-    if name not in ("firecrawl", "browserless") or not endpoint:
+    if name not in ("firecrawl", "browserless", "browserless_cloud") or not endpoint:
         return ""
     try:
         with connection(path) as db:
@@ -264,7 +275,9 @@ def saved_renderer_probe_secret(path, key, name, endpoint):
     except SettingsUnavailable:
         return ""
     config = settings.get(name, {})
-    if endpoint != private_endpoints.probe_endpoint(name, config.get("endpoint")):
+    saved = (endpoint_field(name, config)[0] if name == "browserless_cloud"
+             else private_endpoints.probe_endpoint(name, config.get("endpoint")))
+    if endpoint != saved:
         return ""
     return secret_for(name, config)
 
@@ -357,6 +370,8 @@ def update_provider(name, prior, changes):
                 raise InvalidSettings("OpenRouter's estimated USD cap cannot exceed $0.02 per request.")
         candidate[field] = value
     if changes.get("enabled") is True and not ready(name, candidate):
+        if name == "openrouter":
+            raise InvalidSettings("OpenRouter needs: " + ", ".join(openrouter_missing(candidate)) + ". Save configuration only to keep your draft while it is off.")
         if name == "ollama":
             raise InvalidSettings("Configure a fixed private Ollama endpoint in deployment and enter an installed model.")
         if name == "searxng":

@@ -45,6 +45,38 @@ def provider_json(url, *, params=None, headers=None, body=None, deadline=7):
     return data
 
 
+def openrouter_pricing(model):
+    """Lookup one public model; never send a credential or perform inference."""
+    from decimal import Decimal, InvalidOperation, ROUND_CEILING
+    from .settings import MODEL, valid_model_field
+    if not isinstance(model, str) or len(model) > 128 or not MODEL.fullmatch(model):
+        raise ValueError("Enter a provider/model identifier.")
+    data = provider_json("https://openrouter.ai/api/v1/model/" + model)["data"]
+    if data["id"] != model or not isinstance(data["pricing"], dict):
+        raise ValueError("Model pricing not available.")
+    prices = data["pricing"]
+    extra = prices.get("request")
+    if extra not in (None, "", "0", 0) and Decimal(str(extra)) != 0:
+        raise ValueError("Unsupported per-request pricing.")
+    result = {}
+    for source, field in (("prompt", "input_usd_per_million"), ("completion", "output_usd_per_million")):
+        raw = prices[source]
+        if not isinstance(raw, str) or len(raw) > 40 or not re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", raw):
+            raise ValueError("Fixed token pricing unavailable.")
+        try:
+            value = Decimal(raw) * 1_000_000
+            if value >= 10000:
+                raise ValueError("Pricing exceeds supported range.")
+            value = value.quantize(Decimal("0.00000001"), rounding=ROUND_CEILING)
+            text = format(value, "f").rstrip("0").rstrip(".") if value else "0"
+        except InvalidOperation:
+            raise ValueError("Fixed token pricing unavailable.") from None
+        if not valid_model_field(field, text):
+            raise ValueError("Fixed token pricing unavailable.")
+        result[field] = text
+    return result
+
+
 def provider_setting(name, settings):
     return os.getenv(name) if settings is None else settings.get(name)
 

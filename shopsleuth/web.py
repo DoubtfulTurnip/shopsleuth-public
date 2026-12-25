@@ -236,6 +236,58 @@ def create_app(settings=None):
             message += " Save the URL to retain it."
         return jsonify(message=message, http_status=status, probe_only=probe_only)
 
+    @app.post("/api/admin/openrouter-pricing")
+    def admin_openrouter_pricing():
+        if not has_admin_access():
+            abort(403)
+        from .settings import MODEL
+        from .sources import openrouter_pricing
+        document = request.get_json(silent=True)
+        if (not isinstance(document, dict) or set(document) != {"model"}
+                or not isinstance(document["model"], str) or len(document["model"]) > 128
+                or not MODEL.fullmatch(document["model"])):
+            return jsonify(error="Enter a provider/model identifier."), 400
+        try:
+            return jsonify(openrouter_pricing(document["model"]))
+        except Exception:
+            # No raw upstream errors or data in the UI.
+            return jsonify(error="Fixed prices were unavailable for this exact model. Check the model ID and enter prices manually."), 502
+
+    @app.post("/api/admin/browserless-cloud-test")
+    def admin_browserless_cloud_test():
+        if not has_admin_access():
+            abort(403)
+        from .db import reserve_render
+        from .renderers import CLOUD_ENDPOINTS, cloud_probe
+        from .settings import saved_renderer_probe_secret
+        document = request.get_json(silent=True)
+        if not isinstance(document, dict) or set(document) != {"confirmed"} or document["confirmed"] is not True:
+            return jsonify(error="Confirm the test first. It may consume Browserless account units."), 400
+        settings = read_settings(database, app.config["SHOPSLEUTH_SETTINGS_KEY"])
+        if not settings["editable"]:
+            return jsonify(error="Settings are unavailable."), 503
+        record = settings["providers"]["browserless_cloud"]
+        endpoint = record["endpoint"]
+        credential = saved_renderer_probe_secret(database, app.config["SHOPSLEUTH_SETTINGS_KEY"], "browserless_cloud", endpoint)
+        if endpoint not in CLOUD_ENDPOINTS or not credential:
+            return jsonify(error="Save a valid Browserless Cloud region and token first."), 400
+        if not reserve_render(database, record["monthly_limit"]):
+            return jsonify(error="ShopSleuth's monthly Browserless Cloud request cap is reached or disabled."), 429
+        status = cloud_probe(endpoint, credential)
+        if status == 200:
+            return jsonify(message="Browserless Cloud rendered the test HTML successfully. One attempt counted against the monthly cap.")
+        if status in (401, 403):
+            message = "Browserless Cloud rejected the request. Check the token, region and remaining account units."
+        elif status == 402:
+            message = "Browserless Cloud reports insufficient account units."
+        elif status == 429:
+            message = "Browserless Cloud is busy or has reached its account limit. Check your usage before trying again."
+        elif status is None:
+            message = "Browserless Cloud did not return the expected HTML. Check connectivity, region and account status."
+        else:
+            message = "Browserless Cloud returned HTTP " + str(status) + "."
+        return jsonify(error=message + " One attempt counted against the monthly cap."), 502
+
     @app.get("/api/admin/fetch-health")
     def admin_fetch_health():
         if not has_admin_access():
