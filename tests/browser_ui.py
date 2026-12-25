@@ -96,35 +96,27 @@ def exercise(browser, base, width, height, output):
     expect(page.get_by_role("heading", name="Community statistics")).to_be_visible()
     optional = page.get_by_text("Optional details", exact=True)
     source_group = page.get_by_role("group", name="Where did you see it?")
-    category_group = page.get_by_role("group", name="Is the item sensitive?")
+    expect(page.get_by_role("group", name="Is the item sensitive?")).to_have_count(0)
     expect(source_group).to_be_hidden()
     optional.click()
     unspecified_source = source_group.get_by_role("radio", name="Not specified", exact=True)
-    unspecified_category = category_group.get_by_role("radio", name="Not specified")
     expect(unspecified_source).to_be_checked()
-    expect(unspecified_category).to_be_checked()
     instagram = source_group.get_by_role("radio", name="Instagram")
-    sensitive = category_group.get_by_role("radio", name="Private or sensitive")
-    for choice in (instagram, sensitive):
-        assert choice.locator("..").bounding_box()["height"] >= 44
+    assert instagram.locator("..").bounding_box()["height"] >= 44
     instagram.locator("..").click()
     expect(instagram).to_be_checked()
     instagram.press("ArrowRight")
     expect(source_group.get_by_role("radio", name="Facebook")).to_be_checked()
     instagram.locator("..").click()
-    sensitive.locator("..").click()
-    expect(sensitive).to_be_checked()
     notes = page.get_by_label("Your notes (optional)")
     notes.fill("Synthetic notes")
     optional.click()
     optional.click()
     expect(instagram).to_be_checked()
-    expect(sensitive).to_be_checked()
     expect(notes).to_have_value("Synthetic notes")
     page.get_by_role("button", name="Use light theme").click()
     assert scheme() == "light"
     expect(instagram).to_be_checked()
-    expect(sensitive).to_be_checked()
     assert page.evaluate("document.documentElement.scrollWidth === window.innerWidth")
     page.get_by_role("button", name="Use dark theme").click()
     assert scheme() == "dark"
@@ -136,9 +128,8 @@ def exercise(browser, base, width, height, output):
     page.route("**/api/jobs", optional_submission)
     action.click()
     expect(page.get_by_role("status")).to_contain_text("Your session expired")
-    assert selected == [{"url": URL, "source": "instagram", "category": "sensitive", "notes": "Synthetic notes"}]
+    assert selected == [{"url": URL, "source": "instagram", "notes": "Synthetic notes"}]
     unspecified_source.locator("..").click()
-    unspecified_category.locator("..").click()
     notes.fill("")
     action.click()
     expect(page.get_by_role("status")).to_contain_text("Your session expired")

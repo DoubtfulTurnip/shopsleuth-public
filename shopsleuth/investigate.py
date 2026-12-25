@@ -10,6 +10,7 @@ from urllib.parse import urlsplit, urlunsplit
 from bs4 import BeautifulSoup
 
 from . import renderers, searx
+from .classification import ordinary_product
 from .fetch import FetchFailure, UnsafeURL, fetch
 from .sources import provider_setting, search_links, synthesis, threat
 
@@ -132,7 +133,7 @@ def _products(soup):
     return []
 
 
-def site(url, blocked, *, settings=None, reserve=None, record_fetch=None):
+def site(url, blocked, *, settings=None, reserve=None, record_fetch=None, classify=None):
     read_seconds = (settings or {}).get("retailer_read_seconds")
     record = record_fetch or (lambda *args: None)
     try:
@@ -188,6 +189,13 @@ def site(url, blocked, *, settings=None, reserve=None, record_fetch=None):
         facts.append("No product listing was identified on the returned page.")
     record("overall", "success" if products else "no_product")
     source = "Retailer website" + (" via " + rendered_by if rendered_by else "")
+    if classify is not None and products and not rendered_by:
+        # Isolated, non-reporting classification of fresh direct evidence.
+        # Failure never prevents a user's investigation and never contributes.
+        try:
+            classify(ordinary_product(soup, url, final))
+        except Exception:
+            pass
     return [{"source": source, "url": public_link(final), "facts": facts + notes}]
 
 
@@ -215,7 +223,7 @@ def search(url, blocked, *, settings=None):
     return results
 
 
-def investigate(url, blocked, *, settings=None, reserve=None, record_fetch=None):
+def investigate(url, blocked, *, settings=None, reserve=None, record_fetch=None, classify=None):
     evidence = []
     gaps = [SCOPE]
     search_configured = searx.enabled(settings) or bool(provider_setting("BRAVE_SEARCH_API_KEY", settings))
@@ -234,7 +242,7 @@ def investigate(url, blocked, *, settings=None, reserve=None, record_fetch=None)
         if matched:
             gaps.append("The retailer site was not opened because of a threat match.")
         else:
-            checks.append(("Retailer website", pool.submit(site, url, blocked, settings=settings, reserve=reserve, record_fetch=record_fetch)))
+            checks.append(("Retailer website", pool.submit(site, url, blocked, settings=settings, reserve=reserve, record_fetch=record_fetch, classify=classify)))
         for label, task in checks:
             try:
                 items = task.result()

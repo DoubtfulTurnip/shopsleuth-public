@@ -333,7 +333,8 @@ def create_app(settings=None):
             limits = app_policy(database, app.config["SHOPSLEUTH_SETTINGS_KEY"])
             context = community.prepare(app.config["SECRET_KEY"], session["owner"], url, body)
             job_id = enqueue(database, session["owner"], url, max_active_jobs=limits["max_active_jobs"],
-                             jobs_per_hour=limits["jobs_per_hour"], context=context)
+                             jobs_per_hour=limits["jobs_per_hour"], context=context,
+                             community_candidate=community.candidate_allowed(url, body))
         except UnsafeURL as error:
             return jsonify(error=str(error)), 400
         except QueueFull:

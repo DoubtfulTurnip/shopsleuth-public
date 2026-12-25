@@ -47,6 +47,11 @@ CREATE TABLE IF NOT EXISTS job_context (
     job_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, payload BLOB NOT NULL,
     eligible INTEGER NOT NULL CHECK (eligible IN (0, 1))
 );
+-- Additive table, separate from legacy classifications. No historical data is
+-- backfilled: only automatically evaluated, explicitly eligible jobs can count.
+CREATE TABLE IF NOT EXISTS community_eligibility (
+    job_id TEXT PRIMARY KEY, eligible INTEGER NOT NULL CHECK (eligible IN (0, 1))
+);
 CREATE TABLE IF NOT EXISTS community_preferences (
     owner TEXT PRIMARY KEY, enabled INTEGER NOT NULL CHECK (enabled IN (0, 1))
 );
@@ -119,7 +124,7 @@ def deployment_health(path):
 
 
 def enqueue(path, owner, url, *, max_active_jobs=DEFAULTS["max_active_jobs"],
-            jobs_per_hour=DEFAULTS["jobs_per_hour"], context=None):
+            jobs_per_hour=DEFAULTS["jobs_per_hour"], context=None, community_candidate=False):
     now = int(time.time())
     with connection(path) as db:
         db.execute("BEGIN IMMEDIATE")
@@ -147,10 +152,13 @@ def enqueue(path, owner, url, *, max_active_jobs=DEFAULTS["max_active_jobs"],
             (job_id, owner, url, now),
         )
         if context:
-            fingerprint, payload, eligible = context
+            fingerprint, payload, _legacy_eligible = context
+            # Existing column retained for rollback compatibility only.
+            db.execute("INSERT INTO job_context VALUES (?,?,?,0)", (job_id, fingerprint, payload))
+        if community_candidate:
             preference = db.execute("SELECT enabled FROM community_preferences WHERE owner=?", (owner,)).fetchone()
-            db.execute("INSERT INTO job_context VALUES (?,?,?,?)",
-                       (job_id, fingerprint, payload, int(eligible and (preference is None or preference["enabled"]))))
+            if preference is None or preference["enabled"]:
+                db.execute("INSERT INTO community_eligibility VALUES (?,0)", (job_id,))
         return job_id
 
 
@@ -164,22 +172,30 @@ def claim(path):
         )
         db.execute("DELETE FROM jobs WHERE created < ?", (now - 7 * 86400,))
         db.execute("DELETE FROM job_context WHERE NOT EXISTS (SELECT 1 FROM jobs WHERE jobs.id=job_context.job_id)")
+        db.execute("DELETE FROM community_eligibility WHERE NOT EXISTS (SELECT 1 FROM jobs WHERE jobs.id=community_eligibility.job_id)")
         db.execute("DELETE FROM sessions WHERE expires < ?", (now,))
         db.execute("DELETE FROM evidence_cache WHERE expires < ?", (now,))
         job = db.execute(
-            "SELECT id, url, owner FROM jobs WHERE status='queued' ORDER BY created LIMIT 1"
+            "SELECT id, url, owner, EXISTS(SELECT 1 FROM community_eligibility c WHERE c.job_id=jobs.id) "
+            "AS community_candidate FROM jobs WHERE status='queued' ORDER BY created LIMIT 1"
         ).fetchone()
         if job:
             db.execute("UPDATE jobs SET status='running', started=? WHERE id=?", (now, job["id"]))
         return job
 
 
-def finish(path, job_id, result):
+def finish(path, job_id, result, *, community_eligible=False):
     with connection(path) as db:
-        db.execute(
+        updated = db.execute(
             "UPDATE jobs SET status=?, result=?, finished=? WHERE id=? AND status='running'",
             ("done" if result else "failed", json.dumps(result) if result else None, int(time.time()), job_id),
         )
+        if updated.rowcount:
+            if result and community_eligible is True:
+                # Never recreate a candidate deleted by opt-out.
+                db.execute("UPDATE community_eligibility SET eligible=1 WHERE job_id=?", (job_id,))
+            else:
+                db.execute("DELETE FROM community_eligibility WHERE job_id=?", (job_id,))
 
 
 def get_job(path, owner, job_id):
