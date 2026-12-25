@@ -123,7 +123,8 @@ function show(settings) {
         + " (" + sourceLabels[provider.field_sources.secret] + ")");
     }
     if (provider.mode) details.push("Mode: " + provider.mode);
-    if (provider.endpoint_draft) details.push("Saved draft: " + provider.endpoint_draft + " (not approved for use)");
+    if (provider.endpoint_draft) details.push("Saved draft: " + provider.endpoint_draft + (provider.probe_only ? " (connection test approved; rendering not approved)" : " (not approved for use)"));
+    else if (provider.probe_only) details.push("Connection test approved; rendering requires network isolation.");
     else if (provider.endpoint_draft_allowed && provider.endpoint_requires_allowlist) details.push("Save a private URL as a draft. Deployment approval and isolation are required to use it.");
     for (const [name, label] of Object.entries(fieldLabels)) {
       const source = provider.field_sources[name];

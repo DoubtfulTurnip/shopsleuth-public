@@ -220,6 +220,9 @@ def view(revision, settings, editable=True):
                 if draft and not record["endpoint"]:
                     record["endpoint_draft"] = draft
                 record["endpoint_draft_allowed"] = True
+        if name in ("firecrawl", "browserless"):
+            record["probe_endpoint"] = private_endpoints.probe_endpoint(name, config.get("endpoint")) if editable else ""
+            record["probe_only"] = bool(record["probe_endpoint"] and not record["endpoint"])
         if name in renderers.LABELS:
             record["priority"], fields["priority"] = priority_field(name, config)
             record["mode"] = "content" if name != "firecrawl" else "raw HTML"

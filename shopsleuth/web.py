@@ -189,11 +189,21 @@ def create_app(settings=None):
             return jsonify(error="Choose an approved renderer."), 400
         settings = read_settings(database, app.config["SHOPSLEUTH_SETTINGS_KEY"])
         provider = document["provider"]
-        endpoint = settings["providers"][provider]["endpoint"]
-        if not settings["editable"] or not endpoint:
-            return jsonify(error="Save a deployment-approved endpoint first."), 400
-        return jsonify(message="Endpoint reachable. Credentials and rendering were not tested."
-                       if probe(provider, endpoint) else "Endpoint did not respond to the reachability check.")
+        record = settings["providers"][provider]
+        endpoint = record["probe_endpoint"]
+        if not settings["editable"]:
+            return jsonify(error="Settings are unavailable."), 503
+        if not endpoint:
+            if record.get("endpoint_draft") or "endpoint" in record["locked"]:
+                return jsonify(error="The saved URL is not approved for a connection test. Ask the deployment administrator to approve the exact origin and web egress."), 400
+            return jsonify(error="Save the private service URL first, then test the saved connection."), 400
+        status = probe(provider, endpoint)
+        if status is None:
+            return jsonify(error="The saved endpoint did not respond. Check the service and the web container's network route."), 502
+        message = f"Endpoint reachable (HTTP {status}). Credentials and rendering were not tested."
+        if record["probe_only"]:
+            message += " Rendering remains disabled until network isolation is verified."
+        return jsonify(message=message, http_status=status, probe_only=record["probe_only"])
 
     @app.get("/api/admin/fetch-health")
     def admin_fetch_health():

@@ -8,7 +8,7 @@ import urllib3
 from bs4 import BeautifulSoup
 
 from .fetch import MAX_BYTES, UnsafeURL, normalise, pinned_ip
-from .private_endpoints import effective
+from .private_endpoints import effective, probe_endpoint
 from .searx import PRIVATE_WORDS, PRODUCT_PARENTS
 
 LABELS = {"firecrawl": "Firecrawl", "browserless": "Browserless (self-hosted)",
@@ -143,18 +143,22 @@ def render(name, config, url, blocked, reserve):
 
 
 def probe(name, endpoint):
-    """Only a saved, approved private origin. No credentials or page render."""
-    if name not in ("firecrawl", "browserless") or not endpoint or endpoint != deployment_endpoint(name, endpoint):
-        return False
+    """Return the HTTP status of a saved approved origin, or None.
+
+    A probe-only origin cannot be used by render(). No credentials, response
+    body, redirects, retailer requests or caller-provided paths are involved.
+    """
+    if not endpoint or endpoint != probe_endpoint(name, endpoint):
+        return None
     pool = urllib3.PoolManager(cert_reqs="CERT_REQUIRED")
     response = None
     try:
         response = pool.request("GET", endpoint + "/", redirect=False, retries=False,
                                 timeout=urllib3.Timeout(connect=2, read=2, total=3),
                                 preload_content=False, decode_content=False)
-        return 100 <= response.status < 600
+        return response.status if 100 <= response.status < 600 else None
     except (urllib3.exceptions.HTTPError, OSError):
-        return False
+        return None
     finally:
         if response is not None:
             response.close()

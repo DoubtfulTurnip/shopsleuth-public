@@ -42,6 +42,26 @@ class PrivateEndpointsTests(unittest.TestCase):
             self.assertEqual(renderers.deployment_endpoint("browserless", ONE), ONE)
             self.assertEqual(renderers.deployment_endpoint("browserless", TWO), "")
 
+    def test_probe_only_origin_is_exact_and_does_not_authorise_rendering(self):
+        with patch.dict(os.environ, {"SHOPSLEUTH_FIRECRAWL_PROBE_ALLOWED_URLS": ONE}, clear=True):
+            self.assertEqual(private_endpoints.probe_endpoint("firecrawl", ONE), ONE)
+            for invalid in (TWO, ONE + "/", ONE + "?x=1", "http://127.0.0.1"):
+                self.assertEqual(private_endpoints.probe_endpoint("firecrawl", invalid), "")
+            self.assertEqual(private_endpoints.probe_endpoint("browserless", ONE), "")
+            self.assertEqual(renderers.deployment_endpoint("firecrawl", ONE), "")
+            with patch.object(renderers.urllib3, "PoolManager") as pool:
+                pool.return_value.request.return_value.status = 200
+                self.assertEqual(renderers.probe("firecrawl", ONE), 200)
+                args, kwargs = pool.return_value.request.call_args
+                self.assertEqual(args, ("GET", ONE + "/"))
+                self.assertFalse(kwargs["redirect"])
+                self.assertFalse(kwargs["retries"])
+                self.assertFalse(kwargs["preload_content"])
+                self.assertNotIn("headers", kwargs)
+                pool.reset_mock()
+                self.assertIsNone(renderers.probe("firecrawl", TWO))
+                pool.assert_not_called()
+
     def test_guard_attestation_is_required_independently_of_allowlist(self):
         es = {"SHOPSLEUTH_OLLAMA_ALLOWED_URLS": ONE, "SHOPSLEUTH_FIRECRAWL_ALLOWED_URLS": TWO}
         with patch.dict(os.environ, es, clear=True):

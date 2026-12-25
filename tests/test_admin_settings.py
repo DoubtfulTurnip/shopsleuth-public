@@ -112,7 +112,7 @@ class AdminSettingsTests(unittest.TestCase):
                                        "SHOPSLEUTH_FIRECRAWL_ALLOWED_URLS": "http://10.9.8.7:3000"}, clear=True):
             self.assertEqual(self.save(0, {"firecrawl":{"endpoint":"http://10.9.8.7:3000/"}}).status_code, 200)
             self.assertEqual(self.read().json["providers"]["firecrawl"]["endpoint"], "http://10.9.8.7:3000")
-            with patch("shopsleuth.renderers.probe", return_value=True) as probe:
+            with patch("shopsleuth.renderers.probe", return_value=200) as probe:
                 csrf = self.client.get("/admin/settings").get_data(as_text=True).split('name="csrf-token" content="')[1].split('"')[0]
                 self.assertEqual(self.client.post("/api/admin/renderer-probe",json={"provider":"firecrawl"}).status_code, 403)
                 resp = self.client.post("/api/admin/renderer-probe",json={"provider":"firecrawl"}, headers={"X-CSRF-Token":csrf})
@@ -135,6 +135,32 @@ class AdminSettingsTests(unittest.TestCase):
                 csrf = self.client.get("/admin/settings").get_data(as_text=True).split('name="csrf-token" content="')[1].split('"')[0]
                 self.client.post("/api/admin/renderer-probe", json={"provider":"firecrawl"},headers={"X-CSRF-Token":csrf})
                 probe.assert_not_called()
+
+    def test_probe_only_saved_origin_does_not_enable_rendering(self):
+        self.login(["users", "admins"])
+        endpoint = "http://10.9.8.7:3000"
+        with patch.dict("os.environ", {"SHOPSLEUTH_FIRECRAWL_PROBE_ALLOWED_URLS": endpoint}, clear=True):
+            self.assertEqual(self.save(0, {"firecrawl": {"endpoint": endpoint}}).status_code, 200)
+            provider = self.read().json["providers"]["firecrawl"]
+            self.assertEqual(provider["probe_endpoint"], endpoint)
+            self.assertTrue(provider["probe_only"])
+            self.assertEqual(provider["endpoint"], "")
+            self.assertFalse(provider["active"])
+            self.assertEqual(self.save(1, {"firecrawl": {"enabled": True}}).status_code, 400)
+            csrf = self.client.get("/admin/settings").get_data(as_text=True).split('name="csrf-token" content="')[1].split('"')[0]
+            with patch("shopsleuth.renderers.probe", return_value=200) as probe:
+                response = self.client.post("/api/admin/renderer-probe", json={"provider":"firecrawl"}, headers={"X-CSRF-Token":csrf})
+                self.assertEqual(response.status_code, 200)
+                self.assertTrue(response.json["probe_only"])
+                self.assertIn("Rendering remains disabled", response.json["message"])
+                probe.assert_called_once_with("firecrawl", endpoint)
+            with patch("shopsleuth.renderers.probe", return_value=None):
+                response = self.client.post("/api/admin/renderer-probe", json={"provider":"firecrawl"}, headers={"X-CSRF-Token":csrf})
+                self.assertEqual(response.status_code, 502)
+            with patch.dict("os.environ", {"SHOPSLEUTH_FIRECRAWL_URL": ""}):
+                with patch("shopsleuth.renderers.probe") as probe:
+                    self.assertEqual(self.client.post("/api/admin/renderer-probe", json={"provider":"firecrawl"}, headers={"X-CSRF-Token":csrf}).status_code, 400)
+                    probe.assert_not_called()
 
     def test_ordinary_group_cannot_be_bootstrapped_as_admin(self):
         with self.assertRaises(RuntimeError):
