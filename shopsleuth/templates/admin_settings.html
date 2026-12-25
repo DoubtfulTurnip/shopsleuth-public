@@ -74,6 +74,10 @@
       <label><input name="enabled" type="checkbox"> Enable this provider</label>
       {% if name == 'searxng' %}
       <p>Uses the fixed deployment endpoint. Local search takes priority over Brave Search when active.</p>
+      {% elif name == 'dns_context' %}
+      <p>Free Google Public DNS metadata. Sends only the public domain, never the product URL, query or notes. DNS alone cannot verify a retailer.</p>
+      {% elif name == 'rdap_context' %}
+      <p>Free registry registration date lookup for .com, .net and .org. Sends only the public domain; no registrant contact data is retained. Age is not a verdict.</p>
       {% elif name == 'ollama' %}
       <label>Installed model <input name="model" type="text" maxlength="128" placeholder="model:tag"></label>
       <button type="button" class="secondary" data-direct-models>Refresh model list</button>
