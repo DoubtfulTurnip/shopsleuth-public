@@ -29,7 +29,7 @@ ShopSleuth helps you investigate a public retailer or product link before making
 
 ### How it works
 
-1. **Paste a link.** Enter a public retailer or product URL, optionally adding where you found it, its sensitivity and private notes.
+1. **Paste a link.** Enter a public retailer or product URL, optionally adding where you found it and private notes. Sensitivity is classified automatically for statistics.
 2. **Gather evidence.** The background worker can retrieve the retailer's public page and query enabled independent sources.
 3. **Review the report.** Inspect the assessment, cited evidence and limitations, including information that could not be checked.
 
@@ -38,7 +38,7 @@ ShopSleuth helps you investigate a public retailer or product link before making
 | Capability | Description |
 | --- | --- |
 | Evidence reports | Retailer-supplied product facts, price and availability where published, independent search references and explicit limitations. |
-| Private context | Optional source selection, sensitivity classification and notes, with tap-friendly controls and an uncluttered mobile-first interface. |
+| Private context | Optional source selection and notes, automatic sensitivity classification for statistics, with tap-friendly controls and an uncluttered mobile-first interface. |
 | Personal profiles | Per-account provider credentials and opt-out controls for community statistics. |
 | Flexible deployment | OIDC sign-in, responsive dark/light themes, a durable job queue and separate web/worker services. |
 | Administration | Configurable provider tiers, connection diagnostics, identity controls, app limits, health, feedback and optional notifications. |
@@ -158,14 +158,14 @@ Detailed guides:
 
 ### Data handling
 
-- Optional source, sensitivity and notes are encrypted, owner-scoped and are **not** transmitted to search or AI providers. Keep confidential links, credentials and personal information out of checks, notes and feedback.
+- Optional source and notes are encrypted, owner-scoped and are **not** transmitted to search or AI providers. Keep confidential links, credentials and personal information out of checks, notes and feedback.
 - Global and personal provider credentials are encrypted, write-only and never returned by settings or report APIs. Personal-key investigations bypass the shared evidence cache.
 - Jobs and private context are retained for seven days; credentials and feedback reports persist separately. Protect database backups and preserve the encryption key and session secret separately. A new key cannot decrypt existing encrypted records without migration.
 - Enabled external providers may receive the information needed for their checks. Review their privacy, retention, terms and costs before enabling them.
 
 ### Community statistics
 
-Participation is enabled by default and can be disabled in Profile, which also withdraws retained contributions. Only completed checks explicitly classified as ordinary, non-sensitive shopping may contribute. Unclassified or sensitive checks, URLs with query strings, free-text notes and known sensitive URL terms are excluded.
+Participation is enabled by default and can be disabled in Profile, which also withdraws retained contributions. Only completed checks automatically classified as ordinary, non-sensitive shopping from unambiguous fresh retailer evidence may contribute. Unknown, conflicting, sensitive or cached results, URLs with query strings and free-text notes are excluded. Users do not declare product sensitivity.
 
 Signed-in users see only coarse counts from the latest six complete UTC days:
 
@@ -174,7 +174,7 @@ Signed-in users see only coarse counts from the latest six complete UTC days:
 - Counts are rounded down to multiples of five.
 - No individual activity, links, products, categories, notes, identities, timestamps or exact counts are displayed.
 
-Classification is partly user-declared and does not guarantee detection of all sensitive subject matter. See [community statistics](docs/community-statistics.md).
+Classification is conservative and automatic, not a guarantee of detecting every sensitive item. Uncertain checks are excluded rather than guessed. See [community statistics](docs/community-statistics.md).
 
 ### Deployment trust boundary
 

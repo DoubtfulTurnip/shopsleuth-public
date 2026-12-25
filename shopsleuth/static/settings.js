@@ -2,12 +2,12 @@ const statusText = document.querySelector("#settings-status");
 const forms = Array.from(document.querySelectorAll(".integration-settings[data-provider]"));
 const csrfToken = document.querySelector('meta[name="csrf-token"]').content;
 const editableFields = ["model", "input_usd_per_million", "output_usd_per_million",
-  "max_estimated_usd", "endpoint", "priority", "monthly_limit"];
+  "max_estimated_usd", "endpoint", "priority", "monthly_limit", "api_version"];
 const numberFields = new Set(["priority", "monthly_limit"]);
 const sourceLabels = {env: "deployment environment (.env / Compose)", admin: "admin panel",
   default: "built-in default", unset: "not set"};
 const fieldLabels = {model: "Model", input_usd_per_million: "Input price", output_usd_per_million: "Output price",
-  max_estimated_usd: "Cost cap", endpoint: "Endpoint", priority: "Priority", monthly_limit: "Monthly cap"};
+  max_estimated_usd: "Cost cap", endpoint: "Endpoint", priority: "Priority", monthly_limit: "Monthly cap", api_version: "API version"};
 let revision = null;
 const appearance = document.querySelector("#appearance-form");
 const appearanceStatus = document.querySelector("#appearance-status");
@@ -132,7 +132,23 @@ function show(settings) {
       const value = provider[name];
       details.push(label + ": " + (value === "" ? "not set" : String(value)) + " (" + sourceLabels[source] + ")");
     }
-    status.textContent = details.join(" · ");
+    if (["firecrawl", "browserless"].includes(form.dataset.provider)) {
+      const name = form.dataset.provider === "firecrawl" ? "Firecrawl" : "Browserless";
+      const lines = [];
+      if (!settings.editable) lines.push("Settings storage unavailable.");
+      else if (provider.active) lines.push(name + " is enabled. Approved network-isolated endpoint; connection and render results are separate.");
+      else if (provider.configured) lines.push(name + " is ready to enable.");
+      else if (provider.endpoint_draft) lines.push("Saved draft: " + provider.endpoint_draft + ".");
+      else lines.push("No approved rendering endpoint.");
+      if (provider.probe_only) lines.push("Connection testing is allowed; rendering is blocked until network isolation is verified.");
+      else if (!provider.endpoint) lines.push("Your deployment administrator must approve an exact service URL and verify renderer egress isolation.");
+      if (form.dataset.provider === "firecrawl") {
+        lines.push(provider.credential_configured ? "API key configured." : "No API key set. This is normal for a self-hosted Firecrawl instance without authentication.");
+      } else {
+        lines.push(provider.credential_configured ? "Token configured." : "No token set. A token is required if server authentication is enabled.");
+      }
+      status.textContent = lines.join(" ");
+    } else status.textContent = details.join(" · ");
     form.elements.enabled.checked = provider.enabled;
     form.elements.enabled.dataset.initial = String(provider.enabled);
     if (form.elements.secret) {

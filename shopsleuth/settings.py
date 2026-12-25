@@ -54,6 +54,8 @@ def provider_env(name):
         fields["endpoint"] = prefix + "_URL"
     if name in FETCH_PRIORITY:
         fields["priority"] = prefix + "_PRIORITY"
+    if name == "firecrawl":
+        fields["api_version"] = prefix + "_API_VERSION"
     if name == "browserless_cloud":
         fields["monthly_limit"] = prefix + "_MONTHLY_LIMIT"
     if name == "openrouter":
@@ -97,6 +99,10 @@ def cloud_field(field, config):
         return resolve("browserless_cloud", field, config, renderers.DEFAULT_CLOUD_ENDPOINT,
                        lambda raw: raw if raw in renderers.CLOUD_ENDPOINTS else "")
     return resolve("browserless_cloud", field, config, MONTHLY_DEFAULT, lambda raw: integer(raw, 1, 1000, 0))
+
+
+def firecrawl_version(config):
+    return resolve("firecrawl", "api_version", config, "v2", lambda raw: raw if raw in ("v1", "v2") else "")
 
 
 def priority_field(name, config):
@@ -174,6 +180,7 @@ def ready(name, config, overrides=None):
         return bool(endpoint_field(name, config)[0] and ollama_model(config)[0])
     if name in renderers.LABELS:
         return bool(endpoint_field(name, config)[0]
+                    and (name != "firecrawl" or firecrawl_version(config)[0] in ("v1", "v2"))
                     and (name != "browserless_cloud" or (secret_for(name, config, overrides) and cloud_field("monthly_limit", config)[0] > 0)))
     if not secret_for(name, config, overrides):
         return False
@@ -223,6 +230,8 @@ def view(revision, settings, editable=True):
         if name in ("firecrawl", "browserless"):
             record["probe_endpoint"] = private_endpoints.probe_endpoint(name, config.get("endpoint")) if editable else ""
             record["probe_only"] = bool(record["probe_endpoint"] and not record["endpoint"])
+        if name == "firecrawl":
+            record["api_version"], fields["api_version"] = firecrawl_version(config)
         if name in renderers.LABELS:
             record["priority"], fields["priority"] = priority_field(name, config)
             record["mode"] = "content" if name != "firecrawl" else "raw HTML"
@@ -254,6 +263,8 @@ def update_provider(name, prior, changes):
         allowed.update(OPENROUTER_FIELDS)
     if name in renderers.LABELS:
         allowed.add("priority")
+    if name == "firecrawl":
+        allowed.add("api_version")
     if name == "browserless_cloud":
         allowed.update(("endpoint", "monthly_limit"))
     if name in LOCAL_ENDPOINTS:
@@ -287,6 +298,11 @@ def update_provider(name, prior, changes):
             if type(value) is not int or not minimum <= value <= maximum:
                 raise InvalidSettings(f"{field.replace('_', ' ').capitalize()} must be a whole number between {minimum} and {maximum}.")
             candidate[field] = value
+    if name == "firecrawl" and "api_version" in changes:
+        value = changes["api_version"]
+        if value not in ("v1", "v2"):
+            raise InvalidSettings("Select Firecrawl API v2 or legacy v1.")
+        candidate["api_version"] = value
     if "endpoint" in changes:
         value = changes["endpoint"]
         if name in LOCAL_ENDPOINTS:
@@ -433,6 +449,8 @@ def worker_settings(path, key, owner=None):
         config = settings.get(name, {})
         if is_enabled(name, config) and ready(name, config, overrides):
             tools[name] = {"endpoint": endpoint_field(name, config)[0], "secret": secret_for(name, config, overrides)}
+            if name == "firecrawl":
+                tools[name]["api_version"] = firecrawl_version(config)[0]
             if name == "browserless_cloud":
                 tools[name]["monthly_limit"] = cloud_field("monthly_limit", config)[0]
     if tools:

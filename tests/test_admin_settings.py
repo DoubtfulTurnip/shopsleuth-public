@@ -345,6 +345,15 @@ class AdminSettingsTests(unittest.TestCase):
                 active = worker_settings(self.database, self.key)[1]["fetch_tools"]
                 self.assertEqual(list(active), ["browserless_cloud", "firecrawl"])
                 self.assertEqual(active["firecrawl"]["endpoint"], fixed)
+                self.assertEqual(active["firecrawl"]["api_version"], "v2")
+                self.assertEqual(self.save(1, {"firecrawl": {"api_version": "v1"}}).status_code, 200)
+                self.assertEqual(worker_settings(self.database, self.key)[1]["fetch_tools"]["firecrawl"]["api_version"], "v1")
+                self.assertEqual(self.save(2, {"firecrawl": {"api_version": "v3"}}).status_code, 400)
+                with patch.dict("os.environ", {"SHOPSLEUTH_FIRECRAWL_API_VERSION": "v2"}):
+                    current = self.read().json["providers"]["firecrawl"]
+                    self.assertEqual(current["api_version"], "v2")
+                    self.assertEqual(current["locked"]["api_version"], "SHOPSLEUTH_FIRECRAWL_API_VERSION")
+                    self.assertEqual(self.save(2, {"firecrawl": {"api_version": "v1"}}).status_code, 400)
 
     def test_login_label_is_text_only_and_auth_destination_stays_fixed(self):
         import html

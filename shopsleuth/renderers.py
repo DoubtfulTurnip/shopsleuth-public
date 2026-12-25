@@ -88,7 +88,10 @@ def render(name, config, url, blocked, reserve):
     request = {"url": url}
     if firecrawl:
         request.update(formats=["rawHtml"], timeout=12000)
-    path = "/v1/scrape" if firecrawl else "/content"
+    version = config.get("api_version", "v2") if firecrawl else None
+    if firecrawl and version not in ("v1", "v2"):
+        raise RenderingUnavailable
+    path = f"/{version}/scrape" if firecrawl else "/content"
     # Bounded read, no environment proxies, redirects, credentials in URLs or
     # retries. No bot-solving, traffic-masking or browser scripting parameters.
     pool = urllib3.PoolManager(cert_reqs="CERT_REQUIRED")
@@ -155,7 +158,7 @@ def probe(name, endpoint):
     pool = urllib3.PoolManager(cert_reqs="CERT_REQUIRED")
     response = None
     try:
-        paths = ("/health/readiness", "/v0/health/readiness") if name == "firecrawl" else ("/",)
+        paths = ("/health/readiness", "/v0/health/readiness") if name == "firecrawl" else ("/pressure",)
         deadline = time.monotonic() + 4
         for path in paths:
             remaining = deadline - time.monotonic()
