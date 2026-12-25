@@ -9,7 +9,9 @@ from shopsleuth.fetch import fetch
 class RetailerResponseTests(TestCase):
     def report_with_response(self, status, headers=None, html=b"", search_enabled=False):
         response = MagicMock(status=status, headers=headers or {"Content-Type": "text/html"})
-        response.read.return_value = html
+        from io import BytesIO
+        stream = BytesIO(html)
+        response.read1.side_effect = lambda amount, **kw: stream.read(amount)
         pool = MagicMock()
         pool.request.return_value = response
         with patch.dict("os.environ", {"BRAVE_SEARCH_API_KEY": "test" if search_enabled else ""}, clear=True), \

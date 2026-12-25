@@ -11,6 +11,7 @@ from bs4 import BeautifulSoup
 
 from . import renderers, searx
 from .classification import ordinary_product
+from .redaction import redact_credentials
 from .fetch import FetchFailure, UnsafeURL, fetch
 from .sources import provider_setting, search_links, synthesis, threat
 
@@ -255,10 +256,13 @@ def investigate(url, blocked, *, settings=None, reserve=None, record_fetch=None,
                 gaps.append(label + " could not be checked because the URL or redirect did not pass the public-network safety check.")
             except Exception:
                 gaps.append(label + " could not be checked.")
+    # Provider responses can echo their credentials. Strip them before
+    # forwarding any evidence to a separately configured AI provider.
+    evidence = redact_credentials(evidence, settings)
     for index, item in enumerate(evidence, 1):
         item.update(id=f"E{index}", checked=datetime.now(timezone.utc).isoformat(timespec="seconds"))
     try:
-        commentary = synthesis(evidence, settings=settings)
+        commentary = redact_credentials(synthesis(evidence, settings=settings), settings)
     except Exception:
         commentary = None
         gaps.append("AI-assisted explanation is unavailable.")

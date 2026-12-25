@@ -3,6 +3,7 @@ import json
 import math
 import os
 import re
+import time
 from urllib.parse import urlsplit
 
 import requests
@@ -13,16 +14,35 @@ from .fetch import normalise
 
 def provider_json(url, *, params=None, headers=None, body=None, deadline=7):
     method = "POST" if body is not None else "GET"
-    with requests.request(
-        method, url, params=params, headers=headers, json=body,
-        timeout=(3, deadline), allow_redirects=False,
-    ) as response:
-        if response.status_code != 200:
-            raise ValueError("Provider query failed.")
-        data = response.json()
-        if not isinstance(data, dict):
-            raise ValueError("Provider response had an unexpected shape.")
-        return data
+    expires = time.monotonic() + deadline + 3
+    maximum = 1024 * 1024
+    with requests.Session() as session:
+        session.trust_env = False
+        request_headers = {"Accept-Encoding": "identity", **(headers or {})}
+        with session.request(
+            method, url, params=params, headers=request_headers, json=body,
+            timeout=(3, deadline), allow_redirects=False, stream=True,
+        ) as response:
+            if response.status_code != 200:
+                raise ValueError("Provider query failed.")
+            if response.headers.get("Content-Encoding", "identity").strip().lower() != "identity":
+                raise ValueError("Provider returned unsupported content encoding.")
+            content = bytearray()
+            while time.monotonic() < expires:
+                chunk = response.raw.read1(min(8192, maximum + 1 - len(content)), decode_content=False)
+                if time.monotonic() >= expires:
+                    break
+                if not chunk:
+                    break
+                content.extend(chunk)
+                if len(content) > maximum:
+                    raise ValueError("Provider response exceeded its retrieval limits.")
+            if time.monotonic() >= expires:
+                raise ValueError("Provider response exceeded its retrieval limits.")
+    data = json.loads(content)
+    if not isinstance(data, dict):
+        raise ValueError("Provider response had an unexpected shape.")
+    return data
 
 
 def provider_setting(name, settings):

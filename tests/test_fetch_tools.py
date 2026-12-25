@@ -70,7 +70,7 @@ class FetchToolTests(TestCase):
 
     def test_cloud_api_uses_plain_content_and_does_not_put_token_in_url(self):
         config = {"endpoint": "https://production-sfo.browserless.io", "secret": "fixture-only", "monthly_limit": 20}
-        response = self.response(PAGE, {"Content-Type": "text/html; charset=utf-8", "X-Response-Code": "200"})
+        response = self.response(PAGE, {"Content-Type": "text/html; charset=utf-8", "X-Response-Code": "200", "X-Response-URL": URL})
         with patch.object(renderers.urllib3, "PoolManager") as pool, patch.object(renderers, "pinned_ip"):
             pool.return_value.request.return_value = response
             self.assertEqual(renderers.render("browserless_cloud", config, URL, (), Mock(return_value=True)), PAGE)
@@ -107,3 +107,33 @@ class FetchToolTests(TestCase):
         with patch.object(investigate, "fetch", return_value=(URL, PAGE)) as fetch:
             investigate.site(URL, (), settings={"retailer_read_seconds": 7})
             fetch.assert_called_once_with(URL, (), read_seconds=7)
+
+
+    def test_renderer_refusal_on_outer_401_does_not_trigger_another_provider(self):
+        config = {"endpoint": "https://production-sfo.browserless.io", "secret": "fixture-only", "monthly_limit": 20}
+        response = self.response(b"", {}, status=401)
+        with patch.object(renderers.urllib3, "PoolManager") as pool, patch.object(renderers, "pinned_ip"):
+            pool.return_value.request.return_value = response
+            with self.assertRaises(renderers.RenderingRefused):
+                renderers.render("browserless_cloud", config, URL, (), Mock(return_value=True))
+
+    def test_renderer_challenge_header_fails_closed_even_for_successful_body(self):
+        config = {"endpoint": "https://production-sfo.browserless.io", "secret": "fixture-only", "monthly_limit": 20}
+        response = self.response(PAGE, {"Content-Type": "text/html", "X-Response-Code": "200",
+                                        "X-Response-URL": URL, "cf-mitigated": "challenge"})
+        with patch.object(renderers.urllib3, "PoolManager") as pool, patch.object(renderers, "pinned_ip"):
+            pool.return_value.request.return_value = response
+            with self.assertRaises(renderers.RenderingRefused):
+                renderers.render("browserless_cloud", config, URL, (), Mock(return_value=True))
+
+
+    def test_browserless_must_report_matching_final_url(self):
+        config = {"endpoint": "https://production-sfo.browserless.io", "secret": "fixture-only", "monthly_limit": 20}
+        for final_url in (None, "https://different.example/products/item"):
+            headers = {"Content-Type": "text/html", "X-Response-Code": "200"}
+            if final_url:
+                headers["X-Response-URL"] = final_url
+            with patch.object(renderers.urllib3, "PoolManager") as pool, patch.object(renderers, "pinned_ip"):
+                pool.return_value.request.return_value = self.response(PAGE, headers)
+                with self.assertRaises(renderers.RenderingRefused):
+                    renderers.render("browserless_cloud", config, URL, (), Mock(return_value=True))

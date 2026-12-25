@@ -86,3 +86,33 @@ class ProfileTests(unittest.TestCase):
         report = {"evidence": [{"text": "fixture-secret1 and fixture-secret2"}]}
         result = redact_credentials(report, values)
         self.assertEqual(result["evidence"][0]["text"], "[redacted] and [redacted]")
+
+
+    def test_upstream_credential_echo_is_removed_before_ai_synthesis(self):
+        from shopsleuth import investigate
+        settings = {
+            "BRAVE_SEARCH_API_KEY": "fixture-search-credential",
+            "fetch_tools": {"firecrawl": {"secret": "fixture-render-credential"}},
+        }
+        evidence = [{"source": "Retailer website", "url": "https://example.com/",
+                     "facts": ["fixture-search-credential and fixture-render-credential"]}]
+        with patch.object(investigate, "site", return_value=evidence), \
+             patch.object(investigate, "search", return_value=[]), \
+             patch.object(investigate, "synthesis", return_value=None) as synthesis:
+            result = investigate.investigate("https://example.com/", (), settings=settings)
+        outbound = synthesis.call_args.args[0]
+        self.assertEqual(outbound[0]["facts"], ["[redacted] and [redacted]"])
+        self.assertEqual(result["evidence"][0]["facts"], ["[redacted] and [redacted]"])
+
+
+    def test_environment_only_provider_echo_removed_before_synthesis(self):
+        from shopsleuth import investigate
+        evidence = [{"source": "Retailer website", "url": "https://example.com/",
+                     "facts": ["fixture-environment-secret"]}]
+        with patch.dict("os.environ", {"BRAVE_SEARCH_API_KEY": "fixture-environment-secret"}, clear=True), \
+             patch.object(investigate, "site", return_value=evidence), \
+             patch.object(investigate, "search", return_value=[]), \
+             patch.object(investigate, "synthesis", return_value=None) as synthesis:
+            result = investigate.investigate("https://example.com/", (), settings=None)
+        self.assertEqual(synthesis.call_args.args[0][0]["facts"], ["[redacted]"])
+        self.assertEqual(result["evidence"][0]["facts"], ["[redacted]"])
