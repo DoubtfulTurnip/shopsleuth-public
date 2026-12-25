@@ -1,137 +1,221 @@
-# ShopSleuth
+<p align="center">
+  <img src="shopsleuth/static/mark.svg" width="64" height="64" alt="ShopSleuth mark">
+</p>
 
-**Check before you buy.** ShopSleuth is an NZ-first, self-hosted web application for investigating retailer and product links. It collects the evidence available from a retailer's public page and optional independent sources, explains what could be checked, and shows where information is missing.
+<h1 align="center">ShopSleuth</h1>
 
-It is an evidence assistant, not a trust certification, fraud detector or price guarantee. A working site, a search result or the absence of a threat match is not proof that a retailer is safe. Always check the final price, availability, merchant identity and payment terms independently.
+<p align="center"><strong>Check before you buy.</strong></p>
+<p align="center">An NZ-first, self-hosted link checker that brings retailer evidence, independent references and uncertainty together in one report.</p>
 
-## Features
+<p align="center">
+  <a href="https://github.com/DoubtfulTurnip/shopsleuth-public/actions/workflows/ci.yml"><img src="https://github.com/DoubtfulTurnip/shopsleuth-public/actions/workflows/ci.yml/badge.svg" alt="CI workflow status"></a>
+  · <a href="https://github.com/DoubtfulTurnip/shopsleuth-public/releases/latest">Releases</a>
+  · <a href="https://github.com/users/DoubtfulTurnip/packages/container/package/shopsleuth-public">Container image</a>
+  · <a href="LICENSE">MIT Licence</a>
+</p>
 
-- **Link checker:** paste a retailer or product URL and follow the investigation as the durable background queue processes it. Reports distinguish retailer-supplied facts, independent references and incomplete checks.
-- **Private check context:** optionally record where you found an item (including social media), mark its sensitivity and add your own notes.
-- **Profile:** manage personal provider credentials and community statistics participation. Personal keys override the configured global keys for that account's own jobs.
-- **Community statistics:** coarse, rounded counts across eligible investigations, with small cohorts suppressed.
-- **Provider integrations:** direct HTTP retrieval, optional Firecrawl and Browserless rendering, local SearXNG or Brave Search, Google Web Risk, and optional evidence explanations using OpenRouter or local Ollama.
-- **Administration:** grouped settings with explicit configuration ownership, renderer ordering and diagnostics, identity management, app limits and health.
-- **Feedback and operational notifications:** submit bugs and feature requests; administrators can manage reports and opt in to Gotify, Apprise and SMTP alerts.
-- **Self-hosted deployment:** separate web and worker processes, shared SQLite storage, OIDC sign-in and Docker Compose.
+[Overview](#overview) · [Quick start](#quick-start) · [Integrations](#integrations) · [Administration](#administration) · [Privacy](#privacy-and-security) · [Development](#development)
+
+![ShopSleuth link checker and evidence report displaying a fictional desk lamp example](docs/images/shopsleuth-example.png)
+
+*Interface preview generated using synthetic fixture data. It is not a live retailer investigation.*
+
+## Overview
+
+ShopSleuth helps you investigate a public retailer or product link before making a purchase. It shows the evidence it found, where that evidence came from, and what remains unverified.
+
+> [!IMPORTANT]
+> ShopSleuth is an evidence assistant, **not** a trust certification, fraud detector or price guarantee. A working website, search reference or absence of a threat match is not proof of safety. Always check the merchant, final price, availability and payment terms independently.
+
+### How it works
+
+1. **Paste a link.** Enter a public retailer or product URL, optionally adding where you found it, its sensitivity and private notes.
+2. **Gather evidence.** The background worker can retrieve the retailer's public page and query enabled independent sources.
+3. **Review the report.** Inspect the assessment, cited evidence and limitations, including information that could not be checked.
+
+### What you get
+
+| Capability | Description |
+| --- | --- |
+| Evidence reports | Retailer-supplied product facts, price and availability where published, independent search references and explicit limitations. |
+| Private context | Optional source selection, sensitivity classification and notes, with tap-friendly controls and an uncluttered mobile-first interface. |
+| Personal profiles | Per-account provider credentials and opt-out controls for community statistics. |
+| Flexible deployment | OIDC sign-in, responsive dark/light themes, a durable job queue and separate web/worker services. |
+| Administration | Configurable provider tiers, connection diagnostics, identity controls, app limits, health, feedback and optional notifications. |
+
+Reports work without AI. Search results are references, not verified claims. Published prices and stock are not confirmed at checkout.
 
 ## Quick start
 
-Requirements: Docker Engine with the Compose plugin, a trusted OIDC identity provider (the documented integration is Authentik), a TLS reverse proxy, and the ability to enforce network egress restrictions. The published image is AMD64. Keep the deployment access-restricted while configuring and validating it.
+### Requirements
 
-1. Create a dedicated confidential OIDC client. Register exactly `https://shop.example.com/oauth/callback`, changing the example hostname to your application hostname. Configure a permitted `groups` claim in the ID token and separate member and administrator groups.
-2. Copy [`.env.example`](.env.example) to an untracked, access-restricted `.env` and configure the following values:
+- Docker Engine with Docker Compose, on **AMD64** for the published image.
+- A trusted OIDC identity provider (the documented integration is Authentik) and a TLS reverse proxy.
+- The ability to independently restrict web and worker network egress. The example Compose file alone does **not** enforce a complete network security policy.
 
-   | Setting | Purpose |
-   | --- | --- |
-   | `APP_URL` | HTTPS application origin, e.g. `https://shop.example.com` |
-   | `OIDC_ISSUER` | HTTPS issuer for the registered identity-provider application |
-   | `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | Confidential client credentials |
-   | `OIDC_ALLOWED_GROUPS` | Explicit allowed member groups |
-   | `OIDC_ADMIN_GROUPS` | Separate, restricted administrator groups |
-   | `SHOPSLEUTH_SESSION_SECRET` | Strong, persistent session secret (at least 32 characters) |
-   | `SHOPSLEUTH_SETTINGS_KEY` | Separate persistent Fernet encryption key, shared by web and worker |
-   | `BLOCKED_SUFFIXES` | All internal DNS suffixes that must never be queried as retailers |
-   | `SHOPSLEUTH_IMAGE` | Approved image reference for both services, preferably a verified digest |
+### 1. Prepare authentication
 
-   For example, generate distinct secrets locally using Python (install the requirements first for Fernet). Store the output securely, not in shell transcripts or Git:
+Create a confidential OIDC client and register the exact callback URL for your application, for example `https://shop.example.com/oauth/callback`. Configure the provider to include a permitted `groups` claim in the ID token. Use separate, restricted administrator groups for administrative access.
 
-   ```sh
-   python -c "import secrets; print(secrets.token_urlsafe(48))"
-   python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
-   ```
+### 2. Configure the application
 
-3. Authenticate to the registry if required. Verify the image's source and revision, then use its immutable digest in `SHOPSLEUTH_IMAGE`. Pull and start the services:
-
-   ```sh
-   docker compose pull
-   docker compose up -d --no-build
-   ```
-
-4. The included Compose file binds the web port to loopback (default 8815). Configure a TLS reverse proxy to that local HTTP listener. Keep the worker inaccessible from the public network. Enforce outbound restrictions independently of the Compose example: block private, loopback, link-local, metadata, internal and management destinations except explicitly approved service routes. Reverse-proxy isolation and OIDC alone do not provide egress isolation.
-5. Verify allowed and denied accounts, administrator access, session expiry, job ownership, storage and worker health, outbound network restrictions and a representative investigation before wider use.
-
-For release images, see [image delivery](docs/image-delivery.md). For development, build from a checkout instead:
+Clone the repository and copy the environment template:
 
 ```sh
-docker compose -f compose.yml -f compose.local.yml build web
-docker compose -f compose.yml -f compose.local.yml up -d --no-build
+git clone https://github.com/DoubtfulTurnip/shopsleuth-public.git
+cd shopsleuth-public
+cp .env.example .env
+chmod 600 .env
 ```
 
-## Using ShopSleuth
+Edit `.env` locally. Leave optional integrations disabled until you have reviewed their trust, network and cost requirements.
 
-Sign in and paste a retailer or product link. Optional context includes where you saw it, whether it is sensitive, and up to 600 characters of notes. This context stays attached to the check, is encrypted and owner-scoped, and is not transmitted to search services or AI providers.
+| Variable | Required configuration |
+| --- | --- |
+| `APP_URL` | HTTPS application origin, such as `https://shop.example.com`. |
+| `OIDC_ISSUER` | Trusted HTTPS issuer for the registered identity-provider application. |
+| `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | Confidential client credentials. |
+| `OIDC_ALLOWED_GROUPS` | Explicit allowed member groups. |
+| `OIDC_ADMIN_GROUPS` | Separate administrator groups, if administrative access is needed. |
+| `SHOPSLEUTH_SESSION_SECRET` | Strong, persistent session secret of at least 32 characters. |
+| `SHOPSLEUTH_SETTINGS_KEY` | Separate persistent Fernet encryption key, supplied to both web and worker. |
+| `BLOCKED_SUFFIXES` | All internal DNS suffixes that must never be queried as retailers. |
+| `SHOPSLEUTH_IMAGE` | Approved image reference for both containers, preferably pinned to a verified immutable digest. |
 
-In **Profile**, enter or remove a personal credential for a supported provider. Keys are encrypted, write-only and never returned in a report. Personal credentials affect only that owner's jobs; they cannot enable disabled providers, change endpoints or bypass application quotas and cost limits. Removing a key reverts to the configured global default, including a deployment-supplied key. Personal-key investigations bypass the shared evidence cache. Queued jobs resolve credentials when claimed by the worker; a running job retains its existing snapshot.
+Generate the two secrets independently on a trusted machine and save the outputs directly in protected configuration. These commands require only Python's standard library:
 
-## Privacy and community statistics
+```sh
+python -c "import secrets; print(secrets.token_urlsafe(48))"
+python -c "import base64, secrets; print(base64.urlsafe_b64encode(secrets.token_bytes(32)).decode())"
+```
 
-Statistics are visible to signed-in users only. Participation is enabled by default and can be switched off in Profile, which also withdraws retained contributions. Only completed checks explicitly classified as ordinary, non-sensitive shopping are eligible. Unclassified and sensitive checks, URLs with query strings, free-text notes and known sensitive URL terms are excluded.
+Never commit `.env`, share generated secrets or reuse the same value for both settings.
 
-The dashboard displays only coarse counts across the latest six complete UTC days. It requires at least five contributors, limits each contributor to five checks and rounds counts down to multiples of five. No links, users, product or category breakdowns, source selections, notes, individual timestamps or exact counts are displayed. Classification depends in part on the user's selection and is not a guarantee that all sensitive subject matter can be identified.
+### 3. Pull and start
 
-Jobs and their private context are retained for seven days. Provider credentials and feedback reports persist separately. The application shares a short-lived cache of eligible evidence, but not private notes or personal credentials. Do not submit confidential URLs or include secrets in notes or feedback. Enabled external providers may receive the information required for their checks; review their terms, retention, privacy and cost policies before enabling them. See [community statistics](docs/community-statistics.md) and [personal profiles](docs/personal-profile.md).
+Check the [release](https://github.com/DoubtfulTurnip/shopsleuth-public/releases/latest) and follow the [image delivery guide](docs/image-delivery.md) to verify the image's source, revision and digest. Public images can be pulled anonymously; authenticate only if your chosen registry requires it.
 
-## Administrator guide
+```sh
+docker compose pull
+docker compose up -d --no-build
+docker compose ps
+```
 
-Administration requires both permitted member access and a distinct administrator group recognised at OIDC sign-in. Each protected page and API request is checked server-side; a granted admin session lasts 20 minutes. Sign out and back in after group changes or expiry. A revoked administrator can retain the grant until expiry, so revoke their existing application session for emergency removal.
+The default Compose file exposes the web service on loopback, port 8815. Configure the TLS reverse proxy to this listener; do not expose the worker. Enforce the egress rules from [Privacy and security](#privacy-and-security) separately, before granting user access.
+
+### 4. Verify the deployment
+
+Keep access restricted while checking allowed and denied accounts, administrator access, expiry, job ownership, database and worker health, outbound restrictions, and a representative investigation. The public `/health` endpoint indicates liveness only.
+
+## Integrations
+
+Direct HTTP retrieval is built in. The remaining providers are optional and **off by default**.
+
+| Purpose | Provider | Behaviour |
+| --- | --- | --- |
+| Retailer page | Direct HTTP | First retailer fetch tier; extracts available public page information unless blocked by a known threat. |
+| Page rendering | Firecrawl, self-hosted Browserless, Browserless Cloud | Optional fallback tiers for recognised public product pages when direct retrieval succeeds but product information is missing. |
+| Independent references | SearXNG or Brave Search | Local SearXNG takes precedence when configured; snippets remain unverified. |
+| Threat intelligence | Google Web Risk | Optional lookup; URLs containing query strings are excluded. |
+| Evidence explanation | OpenRouter or local Ollama | Choose one; reports work without either. |
+
+Configure integrations in **Admin settings** or via deployment environment variables. Read the [provider configuration guide](docs/providers.md) before enabling any of them. It covers exact origin allowlists, renderer isolation, connection-test boundaries, Cloud rendering caps and AI cost limits.
+
+Retailer refusals, rate limits and verification challenges are not a reason to bypass access controls. ShopSleuth does not retry through additional renderers when these restrictions are encountered.
+
+## Administration
+
+Administrators must meet the deployment member-access policy and belong to a distinct administrator group. Admin grants expire after 20 minutes; reauthenticate to regain them. A group change does not immediately revoke an existing grant, so revoke the application session for emergency removal.
+
+The admin area includes:
+
+| Section | Configuration |
+| --- | --- |
+| **Appearance** | Login button label; dark/light theme remains a user choice. |
+| **Search and AI** | Optional search, threat intelligence and explanation providers. |
+| **Retailer fetch tools** | Enable/disable renderers, tier priorities, approved connection destinations. |
+| **Fetch diagnostics** | Aggregate tier outcomes and Browserless Cloud consumption, without submitted URLs or user identifiers. |
+| **Deployment controls** | Queue capacity, per-account submission limit, retailer timeout, web/worker versions and health. |
+| **Users and sign-in** | Observed sign-ins and roles, permitted member groups, opt-in staged OIDC client rotation. |
+| **Notifications & feedback** | Gotify, stateful Apprise, SMTP and administrator responses to member reports. |
+
+Destructive settings actions require explicit confirmation; environment-owned controls cannot be edited through the WebUI.
 
 ### Configuration ownership
 
-Administration is organised into bookmarkable sections, including appearance, search and AI, retailer fetch tools, fetch diagnostics, deployment controls, users and sign-in, notifications and feedback reports.
+A present environment variable takes precedence over the WebUI, including when its value is blank. Remove the variable entirely and redeploy to return control to the WebUI. Previously saved values or defaults will then apply. Server-side enforcement protects locked settings.
 
-A process environment variable takes precedence over WebUI settings whenever it is present, even when blank. Owned fields are disabled in Admin and the API rejects attempts to edit them. Remove the variable entirely and redeploy to return control to the WebUI; previously saved values or safe defaults then apply. Personal credentials are a separate, owner-specific override of global provider defaults. Environment variables still control the administrator's global settings, enabled providers, trust boundaries and applicable limits.
+The deployment owns the identity trust boundary, provider allowlists, network rules, persistent storage and encryption keys. WebUI settings cannot expand these permissions. Personal provider credentials can override configured global defaults only for the owner's jobs; they cannot enable disabled providers, change endpoints or override cost limits.
 
-Set a dedicated `SHOPSLEUTH_SETTINGS_KEY` in both services. Admin-entered secrets use encrypted storage, are never returned, and changing a key without migrating the stored records does not decrypt them. Without a usable key, optional encrypted settings are unavailable. Preserve this key and the session secret separately in protected deployment storage and backups.
+Detailed guides:
 
-### Retailer fetch tools and diagnostics
+- [Personal profiles and credentials](docs/personal-profile.md)
+- [Users, OIDC client rotation and recovery](docs/admin-identity.md)
+- [Operational notifications](docs/notifications.md)
+- [Feedback and administrator reports](docs/feedback.md)
 
-Direct HTTP retrieval always runs first. Optional Firecrawl, self-hosted Browserless and Browserless Cloud can render recognised public HTTPS product pages without query strings, where direct retrieval succeeded but did not identify product details. The optional tier order is configurable in Admin, with deployment-set priorities locked. Disabled or unconfigured renderers are skipped. Refusals, rate limits and verification challenges do not trigger retries through a renderer.
+## Privacy and security
 
-- **Firecrawl and self-hosted Browserless:** supply an exact, approved private IPv4 HTTP origin (no URL credentials, query string or arbitrary path) as a deployment pin or provide an allowlist of exact origins for WebUI selection: `SHOPSLEUTH_FIRECRAWL_ALLOWED_URLS` and `SHOPSLEUTH_BROWSERLESS_ALLOWED_URLS`. Set these consistently on web and worker. Confirm the rendering service's own browser cannot access private, metadata or management addresses, including redirects and subresources, before setting `SHOPSLEUTH_ISOLATED_RENDERERS=1`. Restrict network access to the approved service IPs and ports. Firecrawl must support the v1 scrape API with raw HTML and status/source metadata; Browserless uses its ordinary content API. The WebUI can save a draft URL before deployment approval. Rendering cannot connect until deployment permits the exact origin and required isolation. For a reachability-only check before isolation is verified, deployment may set `SHOPSLEUTH_FIRECRAWL_PROBE_ALLOWED_URLS` or `SHOPSLEUTH_BROWSERLESS_PROBE_ALLOWED_URLS` to exact private origins and grant web-only egress to those ports. This never activates rendering or grants worker access. The connection test accepts the saved or entered URL only if exactly approved by deployment. It uses a bounded GET to Firecrawl readiness (current or legacy path), or the Browserless origin root, without credentials, redirects, response body or retailer requests.
-- **Browserless Cloud:** enable only after providing a dedicated token and selecting an approved official region. The default cap is 20 requested renders per UTC calendar month, including failed attempts. This counts application attempts, not billing units or other clients' usage.
-- **Fetch diagnostics:** view aggregate tier outcomes over seven days and current Browserless Cloud consumption. Diagnostics do not retain user identifiers, submitted URLs or raw error messages.
+### Data handling
 
-### Search and analysis
+- Optional source, sensitivity and notes are encrypted, owner-scoped and are **not** transmitted to search or AI providers. Keep confidential links, credentials and personal information out of checks, notes and feedback.
+- Global and personal provider credentials are encrypted, write-only and never returned by settings or report APIs. Personal-key investigations bypass the shared evidence cache.
+- Jobs and private context are retained for seven days; credentials and feedback reports persist separately. Protect database backups and preserve the encryption key and session secret separately. A new key cannot decrypt existing encrypted records without migration.
+- Enabled external providers may receive the information needed for their checks. Review their privacy, retention, terms and costs before enabling them.
 
-All optional providers are off until enabled. A configured local SearXNG instance takes precedence over Brave Search; configure a deployment-pinned endpoint or an approved-origin allowlist. Google Web Risk Lookup excludes URLs with query strings. Search snippets and threat results are only partial evidence.
+### Community statistics
 
-OpenRouter and Ollama are mutually exclusive AI explanation providers. OpenRouter requires a model and input/output prices with an estimated maximum of USD 0.02 per request. Configure separate provider-side spend limits; the application estimate is not a billing guarantee. Ollama must run in a trusted local deployment with an installed model and cloud features disabled; independently verify isolation and set `SHOPSLEUTH_OLLAMA_LOCAL_ONLY=1` with a pinned or approved private endpoint. No alternate paid AI provider is used after a failure. Reports remain usable without AI.
+Participation is enabled by default and can be disabled in Profile, which also withdraws retained contributions. Only completed checks explicitly classified as ordinary, non-sensitive shopping may contribute. Unclassified or sensitive checks, URLs with query strings, free-text notes and known sensitive URL terms are excluded.
 
-### Users and sign-in
+Signed-in users see only coarse counts from the latest six complete UTC days:
 
-The identity view records successful sign-ins, a safe display label, last-seen role and sign-in time. It is not a full identity-provider directory. Where deployment permits it, member access can be narrowed to approved groups; issuer, callback and administrator trust remain deployment-owned. WebUI client rotation is an opt-in, staged procedure that requires a deployment recovery client and verification through the existing trusted issuer before activation. See [identity setup and recovery](docs/admin-identity.md).
+- At least five contributing accounts are required.
+- Each contributor is capped at five completed eligible checks.
+- Counts are rounded down to multiples of five.
+- No individual activity, links, products, categories, notes, identities, timestamps or exact counts are displayed.
 
-### Feedback and notifications
+Classification is partly user-declared and does not guarantee detection of all sensitive subject matter. See [community statistics](docs/community-statistics.md).
 
-Users can submit plain-text bugs and feature requests in **Feedback** and view their own reports and resolutions. Administrators can filter reports and update status and resolution. Do not include secrets, personal information or private links. No investigation or page URL is automatically attached. See [feedback](docs/feedback.md).
+### Deployment trust boundary
 
-Configure optional Gotify, stateful Apprise or SMTP channels in **Notifications**. You may stage destinations in the WebUI; they must be approved by deployment before enabling or testing them. SMTP validates TLS certificates and uses implicit TLS on port 465 or mandatory STARTTLS elsewhere. Alerts use fixed messages for failed investigations, no evidence and new feedback; they contain no submitted URLs, reports, user identities or customer content. Tests require explicit confirmation and sending is rate-limited. Channels default off. See [notification configuration](docs/notifications.md) for exact variables and egress requirements.
+> [!WARNING]
+> ShopSleuth accepts user-supplied URLs. Application URL validation, OIDC and TLS do not replace network isolation.
 
-### Service health and limits
+Independently enforce outbound rules on the web and worker, denying access to loopback, private, link-local, metadata, management and internal destinations other than necessary, explicitly approved routes. Any separately deployed renderer must also restrict its own redirects and subresource requests. Keep the worker inaccessible from the public network and preserve the pinned OIDC issuer and application origin.
 
-The deployment section reports web and worker versions, database reachability, aggregate queue activity and last worker check-in. A delayed check-in can occur while a job is running. Public `/health` is a minimal liveness check, not a full infrastructure monitor.
+Connection tests to approved local renderers are only bounded reachability checks; they do not verify renderer isolation or enable scraping.
 
-Administrators can configure maximum active jobs (1–50), new jobs per owner per hour (1–30), and direct retailer read timeout (2–8 seconds). Existing jobs are not cancelled. The application does not control Docker, the reverse proxy, network rules or infrastructure releases.
+Report security vulnerabilities privately using the procedure in [SECURITY.md](SECURITY.md). Do not open public issues containing credentials, deployment details or customer data.
 
 ## Storage, updates and recovery
 
-The Compose services share a named SQLite data volume. Back up the database using SQLite's online backup API, or stop both services before copying its storage. Protect backups, encryption keys and session secrets. Preserve a verified prior image digest; both services should run the same image. For rollback, restore the previous image and only restore database state if the release's schema migration requires it. Never delete the persistent volume as part of a normal rollback.
+The web and worker share a named SQLite volume. Back up the database with the SQLite online backup API, or stop both services before copying its storage. Preserve the database, session secret, dedicated encryption key and current/previous image digests.
 
-ShopSleuth uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html). GitHub Actions checks pull requests without publishing images and publishes verified default-branch images for application changes. Release tags promote the verified image rather than building it again. See [versioning](docs/versioning.md) and [image delivery](docs/image-delivery.md).
+Deploy web and worker using the same verified image. To roll back, restore the previous image and release settings; restore database state only where required by the release's schema migration. Never remove the persistent volume during a routine rollback.
 
-## Development and contribution
+ShopSleuth follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Pull requests run tests and advisory checks without publishing images. Release tags promote verified default-branch image digests. Publishing does not automatically restart existing installations.
 
-Install the pinned dependencies into an isolated Python environment and run the test suite:
+See [image delivery](docs/image-delivery.md) and [versioning](docs/versioning.md).
+
+## Development
+
+Install pinned dependencies in an isolated Python environment and run the test suite:
 
 ```sh
 python -m pip install -r requirements.txt
 python -m unittest discover -s tests -v
 ```
 
-Use mock integrations and synthetic accounts for tests; never commit a real `.env`, provider credentials, production URLs, or customer data. Validate environment ownership, authorisation and egress safety for any new provider. Keep security and usability checks intact when changing the app.
+For a local development image rather than a registry-pulled image:
 
-Independent NZ business registration data, product identity matching, verified alternative listings, and measured live provider performance remain areas for improvement.
+```sh
+docker compose -f compose.yml -f compose.local.yml build web
+docker compose -f compose.yml -f compose.local.yml up -d --no-build
+```
+
+Use mock integrations and synthetic accounts in tests. Validate authentication, job ownership, configuration precedence, provider limits and network trust boundaries when changing behaviour. See [contribution guidelines](AGENTS.md).
+
+Independent NZ business registration, robust product identity matching, verified alternative listings and measured live provider performance remain areas for improvement.
 
 ## Licence
 
