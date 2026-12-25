@@ -1,0 +1,38 @@
+services:
+  web:
+    image: ${SHOPSLEUTH_IMAGE:-ghcr.io/doubtfulturnip/shopsleuth-public:latest}
+    env_file: .env
+    ports:
+      - "127.0.0.1:${SHOPSLEUTH_PORT:-8815}:8000"
+    volumes:
+      - data:/data
+    read_only: true
+    tmpfs:
+      - /tmp:size=32m,uid=10001,gid=10001
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+  worker:
+    image: ${SHOPSLEUTH_IMAGE:-ghcr.io/doubtfulturnip/shopsleuth-public:latest}
+    command: ["python", "-m", "shopsleuth.worker"]
+    env_file: .env
+    volumes:
+      - data:/data
+    read_only: true
+    tmpfs:
+      - /tmp:size=32m,uid=10001,gid=10001
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    depends_on:
+      web:
+        condition: service_healthy
+    restart: unless-stopped
+    mem_limit: 256m
+volumes:
+  data:

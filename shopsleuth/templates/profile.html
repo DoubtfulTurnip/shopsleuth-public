@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en-NZ">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="csrf-token" content="{{ csrf }}">
+  <title>Your profile · ShopSleuth</title>
+  <meta name="color-scheme" content="dark light">
+  <script src="{{ url_for('static', filename='theme.js') }}"></script>
+  <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
+  <script src="{{ url_for('static', filename='profile.js') }}" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="shell topbar-inner">
+      <a href="{{ url_for('index') }}" class="brand"><img src="{{ url_for('static', filename='mark.svg') }}" alt="" width="32" height="32">ShopSleuth</a>
+      <nav aria-label="Account and appearance"><a href="{{ url_for('index') }}">Home</a>{% include 'theme_toggle.html' %}</nav>
+    </div>
+  </header>
+  <main id="main" class="shell report">
+    <h1>Your profile</h1>
+    <section class="integration-settings">
+      <h2>Account</h2>
+      <p id="profile-identity">Signed in with single sign-on.</p>
+      <p>Identity and account access are managed by your sign-in provider.</p>
+    </section>
+    <section class="integration-settings" aria-labelledby="statistics-heading">
+      <h2 id="statistics-heading">Community statistics</h2>
+      <p>Contribute anonymous aggregate usage statistics. You can turn this off at any time to exclude your contributions, including earlier activity, from shared totals.</p>
+      <form id="statistics-form">
+        <label><input type="checkbox" name="enabled" disabled> Include my activity in community statistics</label>
+        <button type="submit" disabled>Save preference</button>
+      </form>
+      <p id="statistics-status" role="status" aria-live="polite">Loading preference…</p>
+    </section>
+    <section aria-labelledby="api-heading">
+      <h2 id="api-heading">Your API keys</h2>
+      <p>Personal credentials replace the global credential for your investigations only. They are encrypted and never displayed. Providers, endpoints and limits remain controlled by the administrator. Removing a personal key restores the global default. Your key is not used for a provider that is disabled or skipped by the service.</p>
+      <p id="profile-status" role="status" aria-live="polite">Loading…</p>
+      <div id="profile-providers"></div>
+    </section>
+  </main>
+</body>
+</html>

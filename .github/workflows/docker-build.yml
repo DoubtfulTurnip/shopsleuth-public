@@ -1,0 +1,121 @@
+name: Build image
+
+on:
+  pull_request:
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - requirements.txt
+      - .github/workflows/docker-build.yml
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - requirements.txt
+      - shopsleuth/**
+      - .github/workflows/docker-build.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docker-build-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+jobs:
+  validate:
+    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && github.ref_name != github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: docker build --platform linux/amd64 --tag shopsleuth:validation .
+
+  release-source:
+    if: github.event_name != 'pull_request' && github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify tag is on the default branch
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: git merge-base --is-ancestor HEAD "refs/remotes/origin/$DEFAULT_BRANCH"
+
+  publish-main:
+    if: github.event_name != 'pull_request' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch
+    uses: DoubtfulTurnip/.github/.github/workflows/docker-build-ghcr.yml@bd314c6c99133faa1e1d9153f96b865662a361dd
+    with:
+      platforms: linux/amd64
+    permissions:
+      contents: read
+      packages: write
+
+  publish-release:
+    needs: release-source
+    if: github.event_name != 'pull_request' && github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Promote the exact verified AMD64 image rather than rebuild
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          repo="ghcr.io/${GITHUB_REPOSITORY,,}"
+          sha_ref="$repo:sha-${GITHUB_SHA:0:7}"
+          version="${GITHUB_REF_NAME#v}"
+          digest_of() {
+            docker buildx imagetools inspect "$1" --format '{{.Manifest.Digest}}' 2>/dev/null
+          }
+          digest=""
+          for _ in $(seq 1 20); do
+            digest="$(digest_of "$sha_ref" || true)"
+            if [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then break; fi
+            sleep 6
+          done
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          source="$repo@$digest"
+          docker pull --platform linux/amd64 "$source" >/dev/null
+          test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$source")" = "$GITHUB_SHA"
+          test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.source"}}' "$source")" = "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}"
+          existing="$(digest_of "$repo:$version" || true)"
+          if [[ -n "$existing" ]]; then
+            test "$existing" = "$digest"
+          else
+            docker buildx imagetools create --prefer-index=false --tag "$repo:$version" --tag "$repo:${version%.*}" "$source"
+          fi
+          test "$(digest_of "$repo:$version")" = "$digest"
+
+  record-release:
+    needs: [publish-release]
+    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Record the published private release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            exit 0
+          fi
+          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes --repo "$GITHUB_REPOSITORY"

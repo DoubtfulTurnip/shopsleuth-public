@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en-NZ">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="csrf-token" content="{{ csrf }}"><meta name="color-scheme" content="dark light">
+<title>Notifications | ShopSleuth</title>
+<script src="{{ url_for('static', filename='theme.js') }}"></script>
+<link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
+<script src="{{ url_for('static', filename='notifications.js') }}" defer></script>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+<header class="topbar"><div class="shell topbar-inner">
+<a class="brand" href="{{ url_for('index') }}"><img src="{{ url_for('static', filename='mark.svg') }}" width="32" height="32" alt="">ShopSleuth</a>
+<nav aria-label="Workspace and appearance"><a href="{{ url_for('admin_page') }}">Back to Admin</a>{% include 'theme_toggle.html' %}</nav>
+</div></header>
+<main id="main" class="shell workspace">
+<header class="admin-intro"><h1>Notifications</h1><p>Optional operational alerts for failed investigations, missing evidence and new user feedback. Notifications contain no customer data; repeated alerts are limited to once per category and channel every 30 minutes.</p></header>
+<p id="notification-status" role="status" aria-live="polite">Loading settings.</p>
+{% for channel,title in [('gotify','Gotify'),('apprise','Apprise'),('smtp','Email (SMTP)')] %}
+<section class="admin-section" aria-labelledby="{{ channel }}-title">
+<h2 id="{{ channel }}-title">{{ title }}</h2>
+<form class="report integration-settings" data-channel="{{ channel }}" autocomplete="off" hidden>
+<p class="provider-status"></p>
+<label><input name="enabled" type="checkbox"> Enable operational alerts</label><p class="field-help" data-source="enabled"></p>
+<label>{{ 'SMTP host and port' if channel == 'smtp' else 'Service URL' }} <input name="endpoint" type="text" maxlength="300" list="{{ channel }}-destinations" placeholder="{{ 'mail.example.com:587' if channel == 'smtp' else 'https://approved.example.com' }}"></label><datalist id="{{ channel }}-destinations"></datalist><p class="field-help" data-source="endpoint"></p>
+{% if channel == 'smtp' %}
+<label>SMTP username <input name="username" type="text" maxlength="254"></label><p class="field-help" data-source="username"></p>
+<label>From address <input name="sender" type="email" maxlength="254"></label><p class="field-help" data-source="sender"></p>
+<label>Administrator recipient <input name="recipient" type="email" maxlength="254"></label><p class="field-help" data-source="recipient"></p>
+<p>Port 465 uses implicit TLS; other approved ports require STARTTLS and certificate validation.</p>
+{% elif channel == 'apprise' %}
+<p>Use a stateful Apprise API with destinations already configured on the Apprise server.</p>
+{% endif %}
+<label>{{ 'SMTP password' if channel == 'smtp' else ('Gotify application token' if channel == 'gotify' else 'Apprise configuration key') }} <input name="secret" type="password" maxlength="512" autocomplete="new-password"></label><p class="field-help" data-source="secret"></p>
+<label><input name="clear_secret" type="checkbox"> Remove stored credential</label>
+<p class="field-help">Save before testing. A test sends a real message to the saved destination only after you confirm.</p>
+<div class="app-limit-actions"><button type="submit">Save settings</button><button class="secondary test" type="button">Send test notification</button></div>
+<p class="last-attempt" role="status"></p>
+</form>
+</section>
+{% endfor %}
+</main></body></html>

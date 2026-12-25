@@ -1,0 +1,103 @@
+import json
+import tempfile
+from pathlib import Path
+from unittest import TestCase
+from unittest.mock import patch, Mock
+
+from shopsleuth import db, investigate, renderers
+from shopsleuth.fetch import FetchFailure
+
+URL = "https://merchant.example/products/electric-kettle"
+PAGE = b'<title>Electric kettle</title><script type="application/ld+json">{"@type":"Product","name":"Electric Kettle"}</script>'
+
+
+class FetchToolTests(TestCase):
+    def test_renderer_only_after_accessible_html_without_product(self):
+        for direct_result, expected in [(PAGE, False), (b"<title>Shop</title>", True)]:
+            with patch.object(investigate, "fetch", return_value=(URL, direct_result)), \
+                    patch.object(renderers, "render", return_value=PAGE) as render:
+                source = investigate.site(URL, (), settings={"fetch_tools": {"browserless_cloud": {}}})[0]
+                self.assertEqual(render.called, expected)
+                self.assertIn("Electric Kettle", " ".join(source["facts"]))
+                self.assertEqual(source["source"], "Retailer website via Browserless Cloud" if expected else "Retailer website")
+
+    def test_access_denial_never_invokes_renderer(self):
+        with patch.object(investigate, "fetch", side_effect=FetchFailure("HTTP 429")), \
+                patch.object(renderers, "render") as render:
+            report = investigate.investigate(URL, (), settings={"fetch_tools": {"browserless_cloud": {}}})
+            self.assertIn("429", " ".join(report["limitations"]))
+            render.assert_not_called()
+
+    def test_access_denial_from_renderer_stops_later_renderers(self):
+        with patch.object(investigate, "fetch", return_value=(URL, b"<title>Shop</title>")), \
+                patch.object(renderers, "render", side_effect=renderers.RenderingRefused) as render:
+            row = investigate.site(URL, (), settings={"fetch_tools": {"firecrawl": {}, "browserless_cloud": {}}})[0]
+            self.assertIn("did not permit", " ".join(row["facts"]))
+            render.assert_called_once()
+
+    def test_sensitive_url_is_never_passed_to_renderer(self):
+        for url in [URL + "?secret=1", "https://merchant.example/account/orders", URL + "/a"]:
+            with patch.object(investigate, "fetch", return_value=(url, b"")), \
+                    patch.object(renderers, "render") as render:
+                investigate.site(url, (), settings={"fetch_tools": {"browserless_cloud": {}}})
+                render.assert_not_called()
+
+    def test_provider_is_not_called_until_dns_and_budget_pass(self):
+        config = {"endpoint": "https://production-sfo.browserless.io", "secret": "fixture-only", "monthly_limit": 20}
+        reserve = Mock(return_value=False)
+        with patch.object(renderers, "pinned_ip"), patch.object(renderers.urllib3, "PoolManager") as network:
+            with self.assertRaises(renderers.RenderingUnavailable):
+                renderers.render("browserless_cloud", config, URL, (), reserve)
+            reserve.assert_called_once_with(20)
+            network.assert_not_called()
+
+    def test_binding_and_budget_persist_across_jobs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(Path(directory) / "shop.db")
+            db.initialise(path)
+            self.assertTrue(db.reserve_render(path, 1))
+            self.assertFalse(db.reserve_render(path, 1))
+            self.assertTrue(db.reserve_render(path, 2))
+            self.assertFalse(db.reserve_render(path, 2))
+
+
+    def response(self, data, headers, status=200):
+        import io
+        raw = io.BytesIO(data)
+        response = Mock(status=status, headers=headers)
+        response.read1.side_effect = lambda size, **kw: raw.read(size)
+        return response
+
+    def test_cloud_api_uses_plain_content_and_does_not_put_token_in_url(self):
+        config = {"endpoint": "https://production-sfo.browserless.io", "secret": "fixture-only", "monthly_limit": 20}
+        response = self.response(PAGE, {"Content-Type": "text/html; charset=utf-8", "X-Response-Code": "200"})
+        with patch.object(renderers.urllib3, "PoolManager") as pool, patch.object(renderers, "pinned_ip"):
+            pool.return_value.request.return_value = response
+            self.assertEqual(renderers.render("browserless_cloud", config, URL, (), Mock(return_value=True)), PAGE)
+            args, kwargs = pool.return_value.request.call_args
+            self.assertEqual(args, ("POST", config["endpoint"] + "/content"))
+            self.assertEqual(json.loads(kwargs["body"]), {"url": URL})
+            self.assertFalse(kwargs["redirect"])
+            self.assertFalse(kwargs["retries"])
+            self.assertEqual(kwargs["headers"]["Authorization"], "Bearer fixture-only")
+            response.close.assert_called_once()
+
+    def test_firecrawl_accepts_only_successful_page_from_expected_url(self):
+        config = {"endpoint": "http://10.0.0.23:3002", "secret": ""}
+        with patch.object(renderers, "deployment_endpoint", return_value=config["endpoint"]), \
+                patch.object(renderers.urllib3, "PoolManager") as pool, patch.object(renderers, "pinned_ip"):
+            def provider_result(url, status):
+                return self.response(json.dumps({"success": True, "data": {"rawHtml": PAGE.decode(),
+                                     "metadata": {"statusCode": status, "sourceURL": url}}}).encode(), {})
+            pool.return_value.request.return_value = provider_result(URL, 200)
+            self.assertEqual(renderers.render("firecrawl", config, URL, (), None), PAGE)
+            for url, code in [(URL, 429), ("https://elsewhere.example/products/item", 200)]:
+                pool.return_value.request.return_value = provider_result(url, code)
+                with self.assertRaises(renderers.RenderingRefused):
+                    renderers.render("firecrawl", config, URL, (), None)
+
+
+    def test_direct_fetch_receives_configured_timeout(self):
+        with patch.object(investigate, "fetch", return_value=(URL, PAGE)) as fetch:
+            investigate.site(URL, (), settings={"retailer_read_seconds": 7})
+            fetch.assert_called_once_with(URL, (), read_seconds=7)

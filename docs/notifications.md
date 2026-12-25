@@ -1,0 +1,11 @@
+# Operational notifications
+
+Admin / Notifications supports Gotify, stateful Apprise API, and SMTP. Off by default. A test uses the saved configuration and requires an explicit confirmation. Authentication and CSRF apply to all settings and tests. Automatic sends are fixed notices (investigation failure, no evidence, new feedback), containing no URLs, reports, user identities or customer-supplied content. The worker coalesces events and reserves a send atomically at most once per category/channel every 30 minutes; tests have an independent one-minute limit. Delivery is best-effort, and generic status is visible in Admin. An alert does not prove that a service is down.
+
+An admin can save a draft destination from the Web UI. Before sending or enabling a channel, deployment must approve exact destinations and permit the required worker/web egress. Approve comma-separated `SHOPSLEUTH_GOTIFY_ALLOWED_URLS`, `SHOPSLEUTH_APPRISE_ALLOWED_URLS` (HTTPS origins or numeric private HTTP origins) and `SHOPSLEUTH_SMTP_ALLOWED_HOST_PORTS` (host:port). Avoid trailing paths, URL credentials, query strings, and redirects. Prefer HTTPS. SMTP validates TLS certificates and uses implicit TLS on 465, mandatory STARTTLS elsewhere. Apprise uses the stateful `/notify/<key>` endpoint; configure destinations on that approved server rather than accepting arbitrary service URLs. Admin-entered credentials are encrypted and write-only. Do not reuse credentials between destinations. The fixed env variants below override WebUI values even when empty; remove the variable and redeploy to restore UI ownership.
+
+- Gotify: `SHOPSLEUTH_GOTIFY_ENABLED`, `SHOPSLEUTH_GOTIFY_URL`, `SHOPSLEUTH_GOTIFY_TOKEN`.
+- Apprise: `SHOPSLEUTH_APPRISE_ENABLED`, `SHOPSLEUTH_APPRISE_URL`, `SHOPSLEUTH_APPRISE_KEY`.
+- SMTP: `SHOPSLEUTH_SMTP_ENABLED`, `SHOPSLEUTH_SMTP_HOST_PORT`, `SHOPSLEUTH_SMTP_USERNAME`, `SHOPSLEUTH_SMTP_PASSWORD`, `SHOPSLEUTH_SMTP_SENDER`, `SHOPSLEUTH_SMTP_RECIPIENT`.
+
+Set both worker and web environment consistently. Test sends use the web process, automatic sends use the worker. Never expand the network permissions for unrelated destinations. No live configuration or delivery is implied by a successful simulated test.

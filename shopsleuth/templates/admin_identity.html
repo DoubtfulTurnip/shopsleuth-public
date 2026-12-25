@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en-NZ">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="csrf-token" content="{{ csrf }}">
+  <title>Users and sign-in · ShopSleuth</title>
+  <meta name="color-scheme" content="dark light">
+  <script src="{{ url_for('static', filename='theme.js') }}"></script>
+  <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='mark.svg') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='identity.css') }}">
+  <script src="{{ url_for('static', filename='identity.js') }}" defer></script>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+<header class="topbar"><div class="shell topbar-inner">
+  <a class="brand" href="{{ url_for('index') }}"><img src="{{ url_for('static', filename='mark.svg') }}" alt="" width="32" height="32">ShopSleuth</a>
+  <nav aria-label="Workspace and appearance"><a href="{{ url_for('admin_page') }}">Back to Admin</a>{% include 'theme_toggle.html' %}</nav>
+</div></header>
+<main id="main" class="shell workspace">
+  <header class="admin-intro"><h1>Users and sign-in</h1>
+    <p>Review accounts that have signed in and verify OIDC changes before they go live.</p>
+  </header>
+  <p id="identity-status" role="status" aria-live="polite"></p>
+  <section class="admin-section" aria-labelledby="users-title">
+    <h2 id="users-title">ShopSleuth users</h2>
+    <p>Accounts appear after a successful sign-in. Roles reflect the last sign-in, not current Authentik membership.</p>
+    <div class="report identity-panel">
+      <p id="users-status" role="status">Loading users.</p>
+      <ul id="identity-users" class="identity-users"></ul>
+      <div id="users-pager" class="app-limit-actions" hidden>
+        <button type="button" id="users-prev" class="secondary">Previous</button>
+        <button type="button" id="users-next" class="secondary">Next</button>
+      </div>
+    </div>
+  </section>
+  <section class="admin-section" aria-labelledby="oidc-title">
+    <h2 id="oidc-title">OpenID Connect</h2>
+    <div id="oidc-panel" class="report identity-panel" hidden>
+      <dl class="health-details">
+        <dt>Trusted issuer</dt><dd id="oidc-issuer"></dd>
+        <dt>Callback URL</dt><dd id="oidc-callback"></dd>
+        <dt>Administrator groups</dt><dd id="oidc-admin-groups"></dd>
+        <dt>Active client ID</dt><dd id="oidc-active"></dd>
+        <dt>Recovery client ID</dt><dd id="oidc-recovery"></dd>
+        <dt>Draft client ID</dt><dd id="oidc-draft"></dd>
+      </dl>
+      <p>The issuer, callback and administrator groups are pinned in deployment. Keep your deployment credentials available for recovery. A new client can change user identifiers; verify it with your administrator account before activating.</p>
+      <p id="oidc-client-source" class="field-help"></p>
+      <form id="oidc-form" class="integration-settings" autocomplete="off">
+        <label for="oidc-client-id">Replacement client ID</label>
+        <input id="oidc-client-id" type="text" required maxlength="128" spellcheck="false" aria-describedby="oidc-client-source">
+        <label for="oidc-secret">Replacement client secret</label>
+        <input id="oidc-secret" type="password" required minlength="8" maxlength="512" autocomplete="new-password" aria-describedby="oidc-client-source">
+        <div class="app-limit-actions"><button type="submit">Save draft</button></div>
+      </form>
+      <div id="oidc-actions" class="app-limit-actions" hidden>
+        <button type="button" id="oidc-test">Verify with Authentik</button>
+        <button type="button" id="oidc-activate">Activate verified draft</button>
+        <button type="button" id="oidc-discard" class="secondary">Discard draft</button>
+      </div>
+    </div>
+  </section>
+  <section class="admin-section" aria-labelledby="groups-title">
+    <h2 id="groups-title">Member access</h2>
+    <p>Narrow which deployment-approved groups may sign in as members. Changes apply at the next sign-in. Existing app administrators who meet the deployment rules retain access.</p>
+    <form id="identity-groups" class="report integration-settings identity-panel" aria-describedby="oidc-groups-source" hidden>
+      <p id="oidc-groups-source" class="field-help"></p>
+      <div id="identity-group-options"></div>
+      <div class="app-limit-actions"><button type="submit">Save member access</button>
+      <button type="button" class="secondary" id="identity-groups-reset">Use deployment defaults</button></div>
+    </form>
+  </section>
+</main>
+</body>
+</html>

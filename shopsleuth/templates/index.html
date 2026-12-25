@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en-NZ">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="csrf-token" content="{{ csrf }}">
+  <title>ShopSleuth</title>
+  <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='mark.svg') }}">
+  <meta name="color-scheme" content="dark light">
+  <script src="{{ url_for('static', filename='theme.js') }}"></script>
+  <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
+  <script src="{{ url_for('static', filename='app.js') }}" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="topbar">
+    <div class="shell topbar-inner">
+      <a href="{{ url_for('index') }}" class="brand"><img src="{{ url_for('static', filename='mark.svg') }}" alt="" width="32" height="32">ShopSleuth</a>
+      <nav aria-label="Account and appearance">
+        {% if is_admin %}<a href="{{ url_for('admin_page') }}">Admin settings</a>{% endif %}
+        {% if signed_in %}<a href="{{ url_for('profile_page') }}">Profile</a><a href="{{ url_for('feedback_page') }}">Feedback</a><button id="logout" class="secondary" type="button">Sign out</button>{% endif %}
+        {% include 'theme_toggle.html' %}
+      </nav>
+    </div>
+  </header>
+  <main class="market-workspace" id="main">
+    <section class="hero" aria-labelledby="page-title">
+      <div class="shell hero-inner">
+      <div class="intro">
+        <h1 id="page-title">Check before <span>you buy.</span></h1>
+        <p>Paste a retailer or product link to see what the available sources can tell you.</p>
+      </div>
+      {% if signed_in %}
+      <div class="checker">
+        <form id="investigate">
+          <label for="url">Website or product URL</label>
+          <div class="field">
+            <input id="url" type="url" inputmode="url" autocapitalize="none" autocomplete="off" spellcheck="false"
+                   aria-describedby="url-help" placeholder="https://example.co.nz/product" maxlength="2048" required>
+            <button type="submit">Check this link</button>
+          </div>
+          <p class="field-help" id="url-help">Paste a public link. Leave out private account or checkout links.</p>
+          <details class="check-context">
+            <summary>Optional details</summary>
+            <div class="context-grid">
+              <label for="source">Where did you see it?
+                <select id="source">
+                  {% for value, label in sources.items() %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
+                </select>
+              </label>
+              <label for="category">Is the item sensitive?
+                <select id="category">
+                  <option value="">Not specified (excluded from statistics)</option>
+                  <option value="ordinary">Ordinary, non-sensitive shopping</option>
+                  <option value="sensitive">Private or sensitive, including adult items</option>
+                </select>
+              </label>
+            </div>
+            <label for="notes">Your notes (optional)
+              <textarea id="notes" rows="3" maxlength="600" placeholder="What caught your eye? Anything you want to remember?"></textarea>
+            </label>
+            <p class="field-help">These details stay with your own check, not the search providers. Checks with notes, sensitive or unclassified items are excluded from community statistics.</p>
+          </details>
+        </form>
+        <div id="progress-panel" class="progress-panel" data-state="idle" hidden>
+          <span class="state-mark" aria-hidden="true"></span>
+          <div id="status" role="status" aria-live="polite" aria-atomic="true"></div>
+        </div>
+      </div>
+      {% else %}
+      <div class="checker signin">
+        <p>Ready to look up a link?</p>
+        <a class="button" href="{{ url_for('login') }}">{{ login_button_text }}</a>
+      </div>
+      {% endif %}
+      </div>
+    </section>
+    {% if signed_in %}
+    <section class="shell community-stats" aria-labelledby="community-title">
+      <div class="community-heading">
+        <div><h2 id="community-title">Community statistics</h2><p class="field-help">Anonymous, rounded figures from the last six complete days (UTC).</p></div>
+      </div>
+      {% if stats.available %}
+      <dl class="stats-grid">
+        <div><dt>Completed eligible checks</dt><dd>{{ stats.checks }}+</dd></div>
+        <div><dt>Contributors</dt><dd>{{ stats.contributors }}+</dd></div>
+      </dl>
+      {% else %}
+      <p class="stats-empty">Not enough eligible activity to show statistics privately yet.</p>
+      {% endif %}
+      <p class="field-help">No product, source, link, notes or individual activity is displayed. Change participation in your profile.</p>
+    </section>
+    {% endif %}
+    <section id="report" class="shell report investigation-report" aria-labelledby="headline" hidden></section>
+  </main>
+</body>
+</html>

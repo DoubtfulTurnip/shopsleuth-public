@@ -1,0 +1,141 @@
+const form = document.querySelector("#investigate");
+const status = document.querySelector("#status");
+const panel = document.querySelector("#progress-panel");
+const report = document.querySelector("#report");
+const csrf = document.querySelector('meta[name="csrf-token"]').content;
+
+function append(parent, tag, text, className) {
+  const element = document.createElement(tag);
+  if (text) element.textContent = text;
+  if (className) element.className = className;
+  parent.append(element);
+  return element;
+}
+
+function showProgress(state, title, detail, hostname) {
+  if (!panel || !status) return;
+  if (!panel.hidden && panel.dataset.state === state && status.textContent.includes(title)) return;
+  panel.dataset.state = state;
+  panel.hidden = false;
+  const content = document.createDocumentFragment();
+  append(content, "strong", title);
+  if (hostname) append(content, "span", hostname, "progress-site");
+  if (detail) append(content, "p", detail);
+  if (state === "done") {
+    const link = append(content, "a", "View report", "report-jump");
+    link.href = "#headline";
+  }
+  status.replaceChildren(content);
+}
+
+function showReport(result, context) {
+  report.replaceChildren();
+  const summary = append(report, "div", "", "report-summary");
+  const headline = append(summary, "h2", result.recommendation);
+  headline.id = "headline";
+  headline.tabIndex = -1;
+  append(summary, "p", "Confidence: " + result.confidence, "confidence");
+  append(summary, "p", result.summary);
+  if (context && (context.source && context.source !== "Not specified" || context.notes)) {
+    const privateContext = append(summary, "section", "", "private-context");
+    append(privateContext, "h3", "Your private context");
+    if (context.source && context.source !== "Not specified") append(privateContext, "p", "Seen on: " + context.source);
+    if (context.notes) append(privateContext, "p", context.notes, "private-notes");
+  }
+  if (result.ai_explanation) {
+    const explanation = append(summary, "div", "", "report-explanation");
+    append(explanation, "h3", "AI-assisted explanation");
+    append(explanation, "p", result.ai_explanation.summary);
+    append(explanation, "small", "Evidence: " + result.ai_explanation.evidence_ids.join(", "));
+  }
+  const grid = append(report, "div", "", "report-grid");
+  const evidence = append(grid, "section", "", "report-evidence");
+  append(evidence, "h3", "Evidence");
+  if (!result.evidence.length) append(evidence, "p", "No evidence was available.");
+  for (const item of result.evidence) {
+    const block = append(evidence, "article", "", "evidence");
+    const link = append(block, "a", item.source);
+    link.href = item.url;
+    link.rel = "noreferrer";
+    const facts = append(block, "ul");
+    for (const fact of item.facts) append(facts, "li", fact);
+    append(block, "small", item.id + " · Checked " + new Date(item.checked).toLocaleString("en-NZ"));
+  }
+  const limitations = append(grid, "section", "", "report-limits");
+  append(limitations, "h3", "What could not be checked");
+  const gaps = append(limitations, "ul");
+  for (const gap of result.limitations) append(gaps, "li", gap);
+  report.hidden = false;
+}
+
+async function api(path, options) {
+  const result = await fetch(path, options);
+  if (result.status === 401) throw new Error("Your session expired. Reload the page to sign in again.");
+  if (!result.ok) {
+    const data = await result.json().catch(() => ({}));
+    throw new Error(data.error || "The request could not be completed.");
+  }
+  return result.status === 204 ? null : result.json();
+}
+
+form?.addEventListener("submit", async event => {
+  event.preventDefault();
+  const input = form.querySelector("#url");
+  const button = form.querySelector("button");
+  if (button.disabled) return;
+  const url = input.value;
+  const source = form.querySelector("#source");
+  const category = form.querySelector("#category");
+  const notes = form.querySelector("#notes");
+  const payload = {url};
+  if (source.value) payload.source = source.value;
+  if (category.value) payload.category = category.value;
+  if (notes.value.trim()) payload.notes = notes.value;
+  for (const control of [source, category, notes]) control.disabled = true;
+  let hostname = "";
+  try { hostname = new URL(url).hostname; } catch { /* Server validates the submitted URL. */ }
+  button.disabled = true;
+  input.readOnly = true;
+  form.setAttribute("aria-busy", "true");
+  report.hidden = true;
+  showProgress("starting", "Submitting link", "", hostname);
+  try {
+    const { id } = await api("/api/jobs", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+      body: JSON.stringify(payload),
+    });
+    for (let step = 0; step < 120; step += 1) {
+      const result = await api("/api/jobs/" + encodeURIComponent(id));
+      if (result.status === "done") {
+        showReport(result.report, result.context);
+        showProgress("done", "Report ready", "See the evidence and limitations below.", hostname);
+        return;
+      }
+      if (result.status === "failed") throw new Error("The investigation could not be completed. Try the same link again.");
+      if (result.status === "queued") {
+        showProgress("queued", "Queued", "Waiting for the investigator to start.", hostname);
+      } else if (result.status === "running") {
+        showProgress("running", "Checking sources", "ShopSleuth is gathering the available evidence.", hostname);
+      }
+      await new Promise(resolve => setTimeout(resolve, 1500));
+    }
+    showProgress("waiting", "Still waiting", "Submit the same link to check again.", hostname);
+  } catch (error) {
+    showProgress("error", "Could not finish the check", error.message, hostname);
+  } finally {
+    button.disabled = false;
+    input.readOnly = false;
+    for (const control of [source, category, notes]) control.disabled = false;
+    form.removeAttribute("aria-busy");
+  }
+});
+
+document.querySelector("#logout")?.addEventListener("click", async () => {
+  try {
+    await api("/logout", { method: "POST", headers: { "X-CSRF-Token": csrf } });
+    window.location.assign("/");
+  } catch (error) {
+    showProgress("error", "Could not sign out", error.message, "");
+  }
+});

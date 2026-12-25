@@ -1,0 +1,66 @@
+name: Manifest SBOM artefact
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: [requirements.txt, .github/workflows/manifest-sbom.yml]
+  push:
+    branches: [main]
+    paths: [requirements.txt, .github/workflows/manifest-sbom.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  inventory:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Fetch the exact requirements file
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUIREMENTS_PATH: requirements.txt
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]
+          [[ "$GITHUB_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$REQUIREMENTS_PATH" =~ ^[A-Za-z0-9_-]+(/[A-Za-z0-9_.-]+)*[.]txt$ ]]
+          [[ "/$REQUIREMENTS_PATH/" != */../* ]]
+          install -d -m 700 "$RUNNER_TEMP/inventory"
+          gh api "repos/$GITHUB_REPOSITORY/contents/$REQUIREMENTS_PATH?ref=$GITHUB_SHA" \
+            --jq 'select(.type=="file" and .encoding=="base64" and .size<=1048576)|.content' \
+            | base64 -d > "$RUNNER_TEMP/inventory/requirements.txt"
+          test -s "$RUNNER_TEMP/inventory/requirements.txt"
+      - name: Generate CycloneDX inventory
+        run: |
+          set -euo pipefail
+          area="$RUNNER_TEMP/inventory"
+          python3 -m venv "$RUNNER_TEMP/sbom-tools"
+          "$RUNNER_TEMP/sbom-tools/bin/pip" --isolated --disable-pip-version-check \
+            --no-input --retries 1 --timeout 15 install --quiet cyclonedx-bom==7.2.1
+          "$RUNNER_TEMP/sbom-tools/bin/cyclonedx-py" requirements \
+            --mc-type application --sv 1.6 --output-reproducible \
+            -o "$area/bom.json" "$area/requirements.txt"
+          python3 - "$area/bom.json" <<'PY'
+          import json, os, pathlib, sys
+          path = pathlib.Path(sys.argv[1])
+          bom = json.loads(path.read_text())
+          components = bom.get("components", [])
+          if bom.get("bomFormat") != "CycloneDX" or bom.get("specVersion") != "1.6" or not components:
+              raise SystemExit("No usable CycloneDX components")
+          bom.setdefault("metadata", {})["component"] = {
+              "type": "application",
+              "name": os.environ["GITHUB_REPOSITORY"].split("/")[-1],
+              "version": os.environ["GITHUB_SHA"],
+          }
+          path.write_text(json.dumps(bom, indent=2) + "\n")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              summary.write(f"Published a manifest inventory of {len(components)} declared components.\n")
+              summary.write("Transitive resolution and Dependency-Track import are tracked separately.\n")
+          PY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: cyclonedx-sbom
+          path: ${{ runner.temp }}/inventory/bom.json
+          if-no-files-found: error
+          retention-days: 3

@@ -1,0 +1,7 @@
+# Feedback and admin reports
+
+Signed-in users can open **Feedback** from the link checker to submit bug reports and feature requests and view their own reports and administrator responses. Administrators can open **Feedback reports** from Admin settings, filter by report type or status, change sort order and record a status or resolution.
+
+Reports use a pseudonymous owner association matching the identity directory, not the identity provider subject or email. Report text is plain text and administrator resolutions are visible to the reporter. No page URL, job or investigation report is attached automatically. Do not include personal details, credentials, URLs or account information in the description. Common URL, email and credential-assignment patterns are rejected, but this is not a general-purpose secret detector.
+
+Submissions are bounded to five per account per hour, 500 per account and 10,000 total. Summary, description and resolution have server-side length limits. Administrators must have a current admin session, write requests require the existing CSRF header, and concurrent report updates use a revision check. The optional feedback notification event contains only the fixed event code, not any user-supplied text or identity. Reports are stored in the existing application database and retained with normal backups.

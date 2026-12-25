@@ -1,0 +1,9 @@
+.identity-panel { margin-top: .8rem; }
+.identity-panel p { margin-block: .7rem; max-width: 65ch; }
+.identity-panel input:not([type=checkbox]) { max-width: 36rem; }
+.identity-panel .app-limit-actions { margin-top: .7rem; }
+.identity-users { list-style: none; margin: 0; padding: 0; }
+.identity-users li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: .25rem .8rem; border-top: 1px solid var(--line); padding: .65rem .15rem; }
+.identity-users small { color: var(--muted); }
+@media (max-width: 34rem) { .identity-users li { grid-template-columns: minmax(0, 1fr); } }
+.identity-panel input:disabled, .identity-panel button:disabled { opacity: .6; cursor: not-allowed; }

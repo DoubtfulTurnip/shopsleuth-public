@@ -1,0 +1,6 @@
+services:
+  web:
+    image: shopsleuth:local
+    build: .
+  worker:
+    image: shopsleuth:local

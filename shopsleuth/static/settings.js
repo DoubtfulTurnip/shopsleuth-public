@@ -1,0 +1,397 @@
+const statusText = document.querySelector("#settings-status");
+const forms = Array.from(document.querySelectorAll(".integration-settings[data-provider]"));
+const csrfToken = document.querySelector('meta[name="csrf-token"]').content;
+const editableFields = ["model", "input_usd_per_million", "output_usd_per_million",
+  "max_estimated_usd", "endpoint", "priority", "monthly_limit"];
+const numberFields = new Set(["priority", "monthly_limit"]);
+const sourceLabels = {env: "deployment environment (.env / Compose)", admin: "admin panel",
+  default: "built-in default", unset: "not set"};
+const fieldLabels = {model: "Model", input_usd_per_million: "Input price", output_usd_per_million: "Output price",
+  max_estimated_usd: "Cost cap", endpoint: "Endpoint", priority: "Priority", monthly_limit: "Monthly cap"};
+let revision = null;
+const appearance = document.querySelector("#appearance-form");
+const appearanceStatus = document.querySelector("#appearance-status");
+const appForm = document.querySelector("#app-settings");
+const appStatus = document.querySelector("#app-settings-status");
+const resetAppLimits = document.querySelector("#reset-app-limits");
+const appFields = ["max_active_jobs", "jobs_per_hour", "retailer_read_seconds"];
+const healthDetails = document.querySelector("#health-details");
+const healthStatus = document.querySelector("#health-status");
+const refreshHealth = document.querySelector("#refresh-health");
+
+const localProviders = new Set(["searxng", "ollama", "firecrawl", "browserless"]);
+
+function ownerText(variable, invalid = false) {
+  return "Configured by " + variable + " in .env / Compose. Remove it and redeploy to edit here."
+    + (invalid ? " The app is using a safe default because the value is invalid." : "");
+}
+
+function lockField(control, variable, editable, hint = null, detail = "") {
+  if (!control) return;
+  const locked = Boolean(variable || detail);
+  control.dataset.locked = locked || !editable ? "1" : "0";
+  control.disabled = locked || !editable;
+  let tag = hint;
+  if (!tag) {
+    const id = "ownership-" + (control.form.dataset.provider || control.form.id) + "-" + control.name;
+    tag = document.getElementById(id);
+    if (!tag) {
+      tag = document.createElement("span");
+      tag.id = id;
+      tag.className = "ownership-note";
+      (control.closest("label") || control).after(tag);
+      const current = control.getAttribute("aria-describedby");
+      control.setAttribute("aria-describedby", (current ? current + " " : "") + id);
+    }
+  }
+  if (hint && !locked) return;
+  tag.textContent = variable ? ownerText(variable) : detail;
+  tag.hidden = !locked;
+}
+
+function updateEndpoint(form, provider) {
+  if (!localProviders.has(form.dataset.provider)) return;
+  let input = form.elements.endpoint;
+  if (!input) {
+    const label = document.createElement("label");
+    label.textContent = "Approved endpoint";
+    input = document.createElement("select");
+    input.name = "endpoint";
+    label.append(input);
+    form.elements.enabled.closest("label").after(label);
+  }
+  const options = new Set(["", ...provider.endpoint_choices]);
+  if (provider.endpoint) options.add(provider.endpoint);
+  if (input.tagName === "INPUT") {
+    const list = document.getElementById(input.getAttribute("list"));
+    list.replaceChildren(...Array.from(options).filter(Boolean).map(value => new Option(value, value)));
+  } else {
+    input.replaceChildren(...Array.from(options, value => new Option(value || "Not configured", value)));
+  }
+}
+
+function restoreForm(form) {
+  for (const control of form.elements) control.disabled = control.dataset.locked === "1";
+}
+
+function lockAppButtons(form, enabled) {
+  for (const control of form.querySelectorAll("button")) {
+    control.dataset.locked = enabled ? "0" : "1";
+    control.disabled = !enabled;
+  }
+}
+
+function show(settings) {
+  revision = settings.revision;
+  appForm.hidden = false;
+  appearance.hidden = false;
+  const login = settings.app.login_button_text;
+  appearance.elements.login_button_text.value = login.value;
+  const labelHint = document.querySelector("#login-label-source");
+  labelHint.textContent = login.env ? ownerText(login.env, login.invalid) : "Source: " + sourceLabels[login.source];
+  lockField(appearance.elements.login_button_text, login.env, settings.editable, labelHint,
+    login.env && login.invalid ? "Using a safe default." : "");
+  if (login.env) labelHint.textContent = ownerText(login.env, login.invalid);
+  lockAppButtons(appearance, settings.editable && !login.env);
+  for (const field of appFields) {
+    const control = appForm.elements[field];
+    const value = settings.app[field];
+    control.value = value.value;
+    control.dataset.initial = control.value;
+    const hint = appForm.querySelector(`[data-origin="${field}"]`);
+    hint.textContent = "Source: " + sourceLabels[value.source];
+    lockField(control, value.env, settings.editable, hint);
+    if (value.env) hint.textContent = ownerText(value.env, value.invalid);
+  }
+  lockAppButtons(appForm, settings.editable && appFields.some(field => !settings.app[field].env));
+  for (const form of forms) {
+    const provider = settings.providers[form.dataset.provider];
+    form.hidden = false;
+    const card = form.closest("details");
+    card.hidden = false;
+    const chip = card.querySelector(".provider-state");
+    chip.textContent = !settings.editable ? "Unavailable" : provider.conflict ? "Conflicting env" : provider.active ? "Active" : provider.enabled ? "Not ready" : "Off";
+    chip.dataset.active = String(provider.active);
+    const status = form.querySelector(".provider-status");
+    const details = [!settings.editable ? "Storage unavailable" : provider.active ? "Active"
+      : provider.enabled ? "Enabled but not available" : "Off"];
+    details.push("Switch: " + sourceLabels[provider.enabled_source]);
+    if (provider.conflict) details.push("Choose only one AI provider in deployment.");
+    updateEndpoint(form, provider);
+    if (provider.field_sources.secret) {
+      details.push("Credential: " + (provider.credential_configured ? "set" : "not set")
+        + " (" + sourceLabels[provider.field_sources.secret] + ")");
+    }
+    if (provider.mode) details.push("Mode: " + provider.mode);
+    if (provider.endpoint_draft) details.push("Saved draft: " + provider.endpoint_draft + " (not approved for use)");
+    else if (provider.endpoint_draft_allowed && provider.endpoint_requires_allowlist) details.push("Save a private URL as a draft. Deployment approval and isolation are required to use it.");
+    for (const [name, label] of Object.entries(fieldLabels)) {
+      const source = provider.field_sources[name];
+      if (!source) continue;
+      const value = provider[name];
+      details.push(label + ": " + (value === "" ? "not set" : String(value)) + " (" + sourceLabels[source] + ")");
+    }
+    status.textContent = details.join(" · ");
+    form.elements.enabled.checked = provider.enabled;
+    form.elements.enabled.dataset.initial = String(provider.enabled);
+    if (form.elements.secret) form.elements.secret.value = "";
+    if (form.elements.clear_secret) form.elements.clear_secret.checked = false;
+    for (const field of editableFields) {
+      const input = form.elements[field];
+      if (!input) continue;
+      input.value = field === "endpoint" && provider.endpoint_draft ? provider.endpoint_draft : provider[field] ?? "";
+      input.dataset.initial = input.value;
+    }
+    for (const item of form.elements) {
+      if (!item.name) continue;
+      const field = item.name === "clear_secret" ? "secret" : item.name;
+      const endpointHint = field === "endpoint" && provider.endpoint_requires_allowlist && !provider.endpoint_draft_allowed
+        ? "No approved endpoint. Set SHOPSLEUTH_" + form.dataset.provider.toUpperCase() + "_ALLOWED_URLS in deployment."
+        : "";
+      if (item.name === "clear_secret") {
+        item.dataset.locked = provider.locked.secret || !settings.editable ? "1" : "0";
+        item.disabled = item.dataset.locked === "1";
+      } else {
+        lockField(item, provider.locked[field], settings.editable, null, endpointHint);
+      }
+    }
+    lockAppButtons(form, settings.editable && Array.from(form.elements).some(item => item.name && !item.disabled));
+  }
+  showTiers(settings);
+  if (!settings.editable) {
+    statusText.textContent = "Encrypted settings are unavailable. Check the deployment key; no provider is active.";
+  }
+}
+
+async function settingsRequest(options) {
+  const response = await fetch("/api/admin/settings", options);
+  if (response.status === 401 || response.status === 403) {
+    throw new Error("Admin access is unavailable or expired. Sign out and back in.");
+  }
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(body.error || "The settings request failed.");
+  return body;
+}
+
+settingsRequest().then(settings => {
+  statusText.textContent = "";
+  show(settings);
+}).catch(error => { statusText.textContent = error.message; });
+
+for (const form of forms) {
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    const changes = {};
+    const enabled = form.elements.enabled;
+    if (!enabled.disabled && String(enabled.checked) !== enabled.dataset.initial) changes.enabled = enabled.checked;
+    if (form.elements.secret?.value && !form.elements.secret.disabled) changes.secret = form.elements.secret.value;
+    if (form.elements.clear_secret?.checked && !form.elements.clear_secret.disabled) changes.clear_secret = true;
+    for (const field of editableFields) {
+      const input = form.elements[field];
+      if (!input || input.disabled || input.value === input.dataset.initial) continue;
+      changes[field] = numberFields.has(field) ? Number(input.value) : input.value.trim();
+    }
+    if (!Object.keys(changes).length) {
+      statusText.textContent = "No settings changed.";
+      return;
+    }
+    const button = form.querySelector("button[type=submit]");
+    button.disabled = true;
+    statusText.textContent = "Saving settings.";
+    try {
+      const settings = await settingsRequest({
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
+        body: JSON.stringify({ revision, providers: { [form.dataset.provider]: changes } }),
+      });
+      statusText.textContent = "Settings saved.";
+      show(settings);
+    } catch (error) {
+      statusText.textContent = error.message;
+    } finally {
+      if (form.elements.secret) form.elements.secret.value = "";
+      button.disabled = revision === null || button.dataset.locked === "1";
+    }
+  });
+}
+
+async function saveAppLimits(changes, form = appForm, status = appStatus, message = "App limits saved.") {
+  if (revision === null) return;
+  if (!Object.keys(changes).length) {
+    status.textContent = "No settings changed.";
+    return;
+  }
+  for (const control of form.elements) control.disabled = true;
+  status.textContent = "Saving settings.";
+  try {
+    const updated = await settingsRequest({
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
+      body: JSON.stringify({ revision, app: changes }),
+    });
+    show(updated);
+    status.textContent = message;
+  } catch (error) {
+    status.textContent = error.message;
+  } finally {
+    if (revision !== null) restoreForm(form);
+  }
+}
+
+appForm.addEventListener("submit", event => {
+  event.preventDefault();
+  const changes = {};
+  for (const field of appFields) {
+    const input = appForm.elements[field];
+    if (!input.disabled && input.value !== input.dataset.initial) changes[field] = Number(input.value);
+  }
+  saveAppLimits(changes);
+});
+resetAppLimits.addEventListener("click", () => {
+  saveAppLimits(Object.fromEntries(appFields.filter(field => !appForm.elements[field].disabled).map(field => [field, null])));
+});
+
+appearance.addEventListener("submit", event => {
+  event.preventDefault();
+  saveAppLimits({login_button_text: appearance.elements.login_button_text.value.trim()},
+    appearance, appearanceStatus, "Saved.");
+});
+document.querySelector("#reset-login-label").addEventListener("click", () => {
+  saveAppLimits({login_button_text: null}, appearance, appearanceStatus, "Default restored.");
+});
+
+const workerLabels = {
+  recent: "Recently checked in",
+  busy_unconfirmed: "Job marked running; check-in delayed",
+  stale: "Check-in stale",
+  not_seen: "No check-in recorded",
+};
+
+async function loadHealth() {
+  refreshHealth.disabled = true;
+  healthStatus.textContent = "Loading health.";
+  try {
+    const response = await fetch("/api/admin/health");
+    if (response.status === 401 || response.status === 403) {
+      throw new Error("Admin access is unavailable or expired. Sign out and back in.");
+    }
+    if (!response.ok) throw new Error("Health is unavailable. Refresh to try again.");
+    const health = await response.json();
+    const values = {
+      web_release: [health.version, health.web_release].filter(Boolean).join(" · ") || "Not reported",
+      worker_release: health.worker.release || "Not reported",
+      storage: health.storage === "ready" ? "Reachable" : "Unavailable",
+      worker_status: workerLabels[health.worker.status] + (health.worker.checked_at
+        ? " · " + new Date(health.worker.checked_at * 1000).toLocaleString("en-NZ") : ""),
+      queued: health.queue.queued,
+      running: health.queue.running,
+    };
+    for (const [field, value] of Object.entries(values)) {
+      healthDetails.querySelector(`[data-health="${field}"]`).textContent = value;
+    }
+    healthDetails.hidden = false;
+    healthStatus.textContent = "Snapshot refreshed at " + new Date().toLocaleTimeString("en-NZ") + ".";
+  } catch (error) {
+    healthDetails.hidden = true;
+    healthStatus.textContent = error.message;
+  } finally {
+    refreshHealth.disabled = false;
+  }
+}
+
+refreshHealth.addEventListener("click", loadHealth);
+loadHealth();
+
+const tierNames = ["firecrawl", "browserless", "browserless_cloud"];
+const tierLabels = {firecrawl:"Firecrawl",browserless:"Browserless (self-hosted)",browserless_cloud:"Browserless Cloud"};
+let order = [], priorities = {}, tierLocks = {};
+function drawTiers() {
+  const list = document.querySelector("#tier-list");
+  list.replaceChildren();
+  order.forEach((name, i) => {
+    const li = document.createElement("li");
+    li.textContent = tierLabels[name] + (tierLocks[name] ? " — " + tierLocks[name] : "");
+    for (const [label, delta] of [["↑", -1], ["↓", 1]]) {
+      const button = document.createElement("button");
+      button.type = "button"; button.className = "secondary"; button.textContent = label;
+      button.setAttribute("aria-label", "Move " + tierLabels[name] + (delta < 0 ? " up" : " down"));
+      const other = order[i + delta];
+      button.disabled = !other || Boolean(tierLocks[name] || tierLocks[other]);
+      button.addEventListener("click", () => {
+        [order[i], order[i + delta]] = [order[i + delta], order[i]];
+        drawTiers();
+        list.children[i + delta].querySelectorAll("button")[delta < 0 ? 0 : 1].focus();
+      });
+      li.append(button);
+    }
+    list.append(li);
+  });
+}
+function showTiers(settings) {
+  const form = document.querySelector("#tier-order"); form.hidden = false;
+  priorities = Object.fromEntries(tierNames.map(name => [name, settings.providers[name].priority]));
+  tierLocks = Object.fromEntries(tierNames.map(name => [name, settings.providers[name].locked.priority || (!settings.editable ? "Storage unavailable" : "")]));
+  order = [...tierNames].sort((a,b) => priorities[a] - priorities[b]);
+  drawTiers();
+  form.querySelector("[type=submit]").disabled = !settings.editable || tierNames.filter(name => !tierLocks[name]).length < 2;
+}
+document.querySelector("#tier-order").addEventListener("submit", async event => {
+  event.preventDefault();
+  const message = document.querySelector("#tier-status");
+  const updates = {};
+  // Assign distinct ordered values around any fixed priorities. If a fixed value
+  // leaves no room (e.g. 1 or 99), reject the impossible permutation.
+  let next = 1;
+  for (const name of order) {
+    if (tierLocks[name]) {
+      if (priorities[name] < next) { message.textContent = "The fixed priorities leave no room for this order."; return; }
+      next = priorities[name] + 1;
+    } else {
+      if (next > 99) { message.textContent = "The fixed priorities leave no room for this order."; return; }
+      if (priorities[name] !== next) updates[name] = {priority: next};
+      next++;
+    }
+  }
+  if (!Object.keys(updates).length) { message.textContent = "No changes to save."; return; }
+  try {
+    show(await settingsRequest({method:"POST",headers:{"Content-Type":"application/json","X-CSRF-Token":csrfToken},
+       body:JSON.stringify({revision,providers:updates})}));
+    message.textContent = "Tier order saved.";
+  } catch(error) { message.textContent = error.message; }
+});
+async function loadFetchMetrics() {
+  const status = document.querySelector("#fetch-status");
+  try {
+    const response = await fetch("/api/admin/fetch-health");
+    if (!response.ok) throw new Error("Fetch diagnostics are unavailable.");
+    const data = await response.json(), list = document.querySelector("#fetch-metrics");
+    list.replaceChildren();
+    for (const [name,value] of Object.entries(data.counts)) {
+      const dt=document.createElement("dt"), dd=document.createElement("dd");
+      dt.textContent=name; dd.textContent=value; list.append(dt,dd);
+    }
+    const dt=document.createElement("dt"), dd=document.createElement("dd");
+    dt.textContent="Browserless Cloud usage (UTC month)";
+    dd.textContent=data.cloud_requests + " / " + data.cloud_cap; list.append(dt,dd);
+    status.textContent=data.cloud_requests >= data.cloud_cap ? "Cloud request cap reached or quota disabled." : "Diagnostics refreshed.";
+  } catch(error) { status.textContent = error.message; }
+}
+document.querySelector("#refresh-fetch").addEventListener("click",loadFetchMetrics);
+loadFetchMetrics();
+
+for (const button of document.querySelectorAll("[data-probe]")) {
+  button.addEventListener("click", async () => {
+    const status = document.querySelector('[data-probe-status="' + button.dataset.probe + '"]');
+    button.disabled = true;
+    status.textContent = "Checking saved endpoint.";
+    try {
+      const response = await fetch("/api/admin/renderer-probe", {
+        method:"POST", headers:{"Content-Type":"application/json","X-CSRF-Token":csrfToken},
+        body:JSON.stringify({provider:button.dataset.probe})
+      });
+      const result = await response.json();
+      status.textContent = response.ok ? result.message : (result.error || "Connection unavailable.");
+    } catch (_) { status.textContent = "Connection unavailable."; }
+    finally { button.disabled = false; }
+  });
+}

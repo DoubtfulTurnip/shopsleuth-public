@@ -1,0 +1,1 @@
+"""ShopSleuth application package."""

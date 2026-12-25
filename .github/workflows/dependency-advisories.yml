@@ -1,0 +1,126 @@
+name: Dependency advisory review
+
+on:
+  pull_request:
+    paths:
+      - 'requirements.txt'
+      - '.github/workflows/dependency-advisories.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dependency-advisory-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    name: Offline dependency advisory review
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Fetch proposed merge commit and its parents
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Fetch the pinned scanner and public PyPI database
+        run: |
+          set -euo pipefail
+          scanner="$RUNNER_TEMP/osv-scanner"
+          databases="$RUNNER_TEMP/offline-osv-db"
+          downloader=(curl --proto '=https' --proto-redir '=https' --silent --show-error
+                           --fail --location --retry 1 --max-time 90)
+          echo "OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY=$databases" >> "$GITHUB_ENV"
+          "${downloader[@]}" https://github.com/google/osv-scanner/releases/download/v2.8.0/osv-scanner_linux_amd64 \
+            --output "$scanner"
+          printf '%s  %s\n' 8ef2f8645e489d8801cfa658c6e7baca2a51e8972170a09e80bedd4ccb768494 "$scanner" \
+            | sha256sum -c --status
+          chmod 0700 "$scanner"
+          mkdir -p "$databases/osv-scalibr/PyPI"
+          "${downloader[@]}" https://osv-vulnerabilities.storage.googleapis.com/PyPI/all.zip \
+            --output "$databases/osv-scalibr/PyPI/all.zip"
+      - name: Compare the base and proposed dependency advisories offline
+        run: |
+          set -euo pipefail
+          python3 - "$RUNNER_TEMP/osv-scanner" <<'PY'
+          import html
+          import json
+          import os
+          from pathlib import Path
+          import subprocess
+          import sys
+          import tempfile
+
+          scanner = sys.argv[1]
+
+          def git(*args):
+              return subprocess.check_output(["git", *args], timeout=20)
+
+          def manifests(revision):
+              entries = git("ls-tree", "-r", "--name-only", "-z", revision).decode().split("\0")
+              return ["requirements.txt"] if "requirements.txt" in entries else []
+
+          def scan(revision, directory):
+              inputs = manifests(revision)
+              if not inputs:
+                  return set()
+              if len(inputs) > 12:
+                  raise SystemExit("Dependency input limit exceeded; review coverage.")
+              args = [scanner, "scan", "source", "--offline", "--x-plugins=lockfile", "--format=json"]
+              for path in inputs:
+                  name = f"{revision}:{path}"
+                  if int(git("cat-file", "-s", name)) > 8 * 1024 * 1024:
+                      raise SystemExit("Dependency input size limit exceeded; review coverage.")
+                  output = directory / path
+                  output.parent.mkdir(parents=True, exist_ok=True)
+                  output.write_bytes(git("show", name))
+                  args.extend(["--lockfile", str(output)])
+              run = subprocess.run(args, cwd=directory, stdout=subprocess.PIPE,
+                                   stderr=subprocess.DEVNULL, timeout=60, check=False)
+              if run.returncode not in (0, 1) or not run.stdout or len(run.stdout) > 16 * 1024 * 1024:
+                  raise SystemExit("Offline scanner failed or returned an unusable report.")
+              report = json.loads(run.stdout)
+              sources = report.get("results")
+              if sources is None and run.returncode == 0:
+                  sources = []
+              if "results" not in report or not isinstance(sources, list):
+                  raise SystemExit("Unexpected offline scanner report schema.")
+              findings = set()
+              for source in sources:
+                  for item in source.get("packages", []):
+                      pkg = item.get("package", {})
+                      for advisory in item.get("vulnerabilities", []):
+                          if advisory.get("id"):
+                              findings.add(tuple(str(value or "") for value in (
+                                  pkg.get("ecosystem"), pkg.get("name"), pkg.get("version"),
+                                  advisory["id"],
+                              )))
+              if run.returncode == 1 and not findings:
+                  raise SystemExit("Offline scanner reported findings without advisory details.")
+              return findings
+
+          base = git("rev-parse", "HEAD^1").decode().strip()
+          head = git("rev-parse", "HEAD").decode().strip()
+          if not manifests(head):
+              raise SystemExit("No supported npm or PyPI dependency inputs were found.")
+          with tempfile.TemporaryDirectory(dir=os.environ["RUNNER_TEMP"]) as work:
+              folder = Path(work)
+              previous = scan(base, folder / "base")
+              proposed = scan(head, folder / "head")
+          new = sorted(proposed - previous)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+              summary.write("## Offline dependency advisory review\n\n")
+              summary.write(f"{len(new)} newly observed advisory records; {len(proposed)} total on the proposed revision.\n\n")
+              for finding in new[:20]:
+                  row = " | ".join(html.escape(" ".join(value[:150].splitlines())) for value in finding)
+                  summary.write(f"<p><code>{row}</code></p>\n")
+              if len(new) > 20:
+                  summary.write(f"\n{len(new) - 20} more newly observed advisory records are not displayed.\n")
+              summary.write("\nThis reports evidence for Python requirements. "
+                            "Unpinned and unresolved transitive requirements or other ecosystems can be incomplete. "
+                            "Reachability is not assessed.\n")
+          PY
+      - name: Mark an unavailable scan clearly
+        if: failure()
+        run: echo 'Offline dependency advisory review failed; do not interpret this as a clean result.' >> "$GITHUB_STEP_SUMMARY"

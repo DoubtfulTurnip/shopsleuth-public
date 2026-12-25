@@ -1,0 +1,269 @@
+"""Collect retailer evidence and produce an assessment with explicit coverage."""
+import json
+import re
+import time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+from decimal import Decimal
+from urllib.parse import urlsplit, urlunsplit
+
+from bs4 import BeautifulSoup
+
+from . import renderers, searx
+from .fetch import FetchFailure, UnsafeURL, fetch
+from .sources import provider_setting, search_links, synthesis, threat
+
+SCOPE = "Independent business registration and verified alternative listings are not yet connected."
+
+
+def public_link(url):
+    parsed = urlsplit(url)
+    return urlunsplit((parsed.scheme, parsed.netloc, parsed.path, "", ""))
+
+
+def _clean_text(value, limit=120):
+    if not isinstance(value, str):
+        return ""
+    return " ".join(value.split())[:limit]
+
+
+def _schema_name(value):
+    if not isinstance(value, str):
+        return ""
+    return re.sub(r"^https?://schema[.]org/", "", value)
+
+
+def _listed_price(currency, price):
+    if not re.fullmatch(r"[A-Z]{3}", str(currency)) or not re.fullmatch(
+        r"[0-9]{1,9}(\.[0-9]{1,4})?", str(price),
+    ):
+        return None
+    return str(currency), str(price)
+
+
+def _gtin(value):
+    if not isinstance(value, (str, int)) or isinstance(value, bool):
+        return ""
+    digits = str(value).strip()
+    if not re.fullmatch(r"[0-9]+", digits) or len(digits) not in (8, 12, 13, 14):
+        return ""
+    weighted = sum(int(digit) * (3 if index % 2 == 0 else 1)
+                   for index, digit in enumerate(reversed(digits[:-1])))
+    return digits if (-weighted % 10) == int(digits[-1]) else ""
+
+
+def _product_label(record):
+    name = _clean_text(record.get("name"))
+    if not name:
+        return ""
+    raw_offers = record.get("offers")
+    offers = raw_offers[:8] if isinstance(raw_offers, list) else [raw_offers]
+    prices = {}
+    availability = set()
+    states = {"InStock": "in stock", "OutOfStock": "out of stock", "PreOrder": "pre-order",
+              "BackOrder": "back order", "SoldOut": "sold out", "LimitedAvailability": "limited availability"}
+    for offer in offers:
+        if not isinstance(offer, dict):
+            continue
+        price = _listed_price(offer.get("priceCurrency"), offer.get("price"))
+        if price:
+            currency, amount = price
+            prices.setdefault((currency, Decimal(amount)), currency + " " + amount)
+        state = states.get(_schema_name(offer.get("availability")))
+        if state:
+            availability.add(state)
+    parts = [name]
+    if len(prices) == 1:
+        parts.append(next(iter(prices.values())))
+    elif len(prices) > 1:
+        parts.append("multiple listed prices")
+    if len(availability) == 1:
+        parts.append(next(iter(availability)))
+    elif len(availability) > 1:
+        parts.append("availability varies by offer")
+    mpn = _clean_text(record.get("mpn"), 48)
+    if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ._/+-]{0,47}", mpn):
+        parts.append("MPN " + mpn)
+    for key in ("gtin", "gtin14", "gtin13", "gtin12", "gtin8"):
+        gtin = _gtin(record.get(key))
+        if gtin:
+            parts.append("GTIN " + gtin)
+            break
+    return " · ".join(parts)
+
+
+def _products(soup):
+    products = []
+    for tag in soup.find_all("script", type="application/ld+json", limit=12):
+        try:
+            records = json.loads(tag.get_text() or "")
+        except (ValueError, RecursionError):
+            continue
+        if isinstance(records, dict):
+            records = records.get("@graph", [records])
+        if not isinstance(records, list):
+            continue
+        for record in records[:30]:
+            if not isinstance(record, dict):
+                continue
+            types = record.get("@type")
+            types = types[:8] if isinstance(types, list) else [types]
+            if not any(_schema_name(kind) == "Product" for kind in types):
+                continue
+            label = _product_label(record)
+            if label and label not in products:
+                products.append(label)
+                if len(products) == 3:
+                    return products
+    if products:
+        return products
+
+    def meta(property_name):
+        tag = soup.find("meta", attrs={"property": property_name})
+        return tag.get("content") if tag else ""
+
+    if meta("og:type") == "product":
+        label = _product_label({
+            "name": meta("og:title"),
+            "offers": {"price": meta("product:price:amount"), "priceCurrency": meta("product:price:currency")},
+        })
+        if label:
+            return [label]
+    return []
+
+
+def site(url, blocked, *, settings=None, reserve=None, record_fetch=None):
+    read_seconds = (settings or {}).get("retailer_read_seconds")
+    record = record_fetch or (lambda *args: None)
+    try:
+        final, data = (fetch(url, blocked, read_seconds=read_seconds) if read_seconds else fetch(url, blocked))
+    except UnsafeURL:
+        record("direct", "unsafe")
+        record("overall", "failed")
+        raise
+    except FetchFailure:
+        record("direct", "failed")
+        record("overall", "failed")
+        raise
+    soup = BeautifulSoup(data, "html.parser")
+    if renderers.is_challenge(soup):
+        record("direct", "refused")
+        record("overall", "failed")
+        raise FetchFailure("The retailer presented a verification challenge.")
+    products = _products(soup)
+    record("direct", "success" if products else "no_product")
+    rendered_by = ""
+    notes = []
+    if not products and renderers.product_url(url, blocked) and renderers.product_url(final, blocked):
+        for name, config in (settings or {}).get("fetch_tools", {}).items():
+            label = renderers.LABELS[name]
+            try:
+                rendered = renderers.render(name, config, final, blocked, reserve)
+            except renderers.RenderingRefused:
+                record(name, "refused")
+                notes.append("The retailer or renderer did not permit the request. No further renderers were used.")
+                break
+            except renderers.RenderingUnavailable as exc:
+                record(name, "unavailable")
+                notes.append(str(exc) or (label + " was unavailable."))
+                continue
+            rendered_soup = BeautifulSoup(rendered, "html.parser")
+            products = _products(rendered_soup)
+            record(name, "success" if products else "no_product")
+            if products:
+                soup, rendered_by = rendered_soup, label
+                break
+    title = soup.title.get_text(" ", strip=True)[:150] if soup.title else ""
+    facts = []
+    if title:
+        facts.append("Page title: " + title)
+    if urlsplit(final).hostname != urlsplit(url).hostname:
+        facts.append("The request was redirected from the submitted hostname.")
+    if urlsplit(final).scheme == "https":
+        facts.append("The page loaded over HTTPS. This only describes the connection.")
+    if products:
+        facts.append("Retailer-supplied product information: " + " / ".join(products))
+        facts.append("Listed prices and availability were not verified at checkout.")
+    else:
+        facts.append("No product listing was identified on the returned page.")
+    record("overall", "success" if products else "no_product")
+    source = "Retailer website" + (" via " + rendered_by if rendered_by else "")
+    return [{"source": source, "url": public_link(final), "facts": facts + notes}]
+
+
+def search(url, blocked, *, settings=None):
+    if searx.enabled(settings):
+        return searx.references(url, blocked, settings=settings)
+    key = provider_setting("BRAVE_SEARCH_API_KEY", settings)
+    if not key:
+        return []
+    domain = urlsplit(url).hostname
+    found = search_links(f'"{domain}" reviews retailer', blocked, settings=settings)
+    results = []
+    seen = {domain}
+    for url, title in found:
+        link = public_link(url)
+        hostname = urlsplit(link).hostname
+        if hostname in seen or hostname.endswith("." + domain) or domain.endswith("." + hostname):
+            continue
+        seen.add(hostname)
+        label = BeautifulSoup(title, "html.parser").get_text(" ", strip=True)
+        results.append({
+            "source": "Search reference", "url": link,
+            "facts": [label[:160], "Search result only. The underlying claim has not been verified."],
+        })
+    return results
+
+
+def investigate(url, blocked, *, settings=None, reserve=None, record_fetch=None):
+    evidence = []
+    gaps = [SCOPE]
+    search_configured = searx.enabled(settings) or bool(provider_setting("BRAVE_SEARCH_API_KEY", settings))
+    if not search_configured:
+        gaps.append("Independent search is not configured.")
+    if not provider_setting("WEB_RISK_API_KEY", settings) or urlsplit(url).query:
+        gaps.append("Threat intelligence was not checked for this URL.")
+    try:
+        evidence.extend(threat(url, settings=settings))
+    except Exception:
+        gaps.append("The threat intelligence provider is unavailable.")
+    matched = any("verified_threat" in item.get("signals", []) for item in evidence)
+    checks = []
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        checks.append(("Independent search", pool.submit(search, url, blocked, settings=settings)))
+        if matched:
+            gaps.append("The retailer site was not opened because of a threat match.")
+        else:
+            checks.append(("Retailer website", pool.submit(site, url, blocked, settings=settings, reserve=reserve, record_fetch=record_fetch)))
+        for label, task in checks:
+            try:
+                items = task.result()
+                evidence.extend(items)
+                if label == "Independent search" and search_configured and not items:
+                    gaps.append("Independent search returned no usable references.")
+            except FetchFailure as exc:
+                gaps.append(label + " could not be checked: " + str(exc))
+            except UnsafeURL:
+                gaps.append(label + " could not be checked because the URL or redirect did not pass the public-network safety check.")
+            except Exception:
+                gaps.append(label + " could not be checked.")
+    for index, item in enumerate(evidence, 1):
+        item.update(id=f"E{index}", checked=datetime.now(timezone.utc).isoformat(timespec="seconds"))
+    try:
+        commentary = synthesis(evidence, settings=settings)
+    except Exception:
+        commentary = None
+        gaps.append("AI-assisted explanation is unavailable.")
+    if matched:
+        summary = "The submitted URL matched a threat intelligence source."
+    elif evidence:
+        summary = "The checks available cannot independently establish whether this retailer is reliable."
+    else:
+        summary = "No evidence was collected. This does not establish that the retailer is safe or unsafe."
+    return {
+        "recommendation": "Avoid" if matched else "Insufficient information",
+        "confidence": "High" if matched else "Low",
+        "summary": summary,
+        "ai_explanation": commentary,
+        "evidence": evidence, "limitations": gaps, "checked_at": int(time.time()),
+    }

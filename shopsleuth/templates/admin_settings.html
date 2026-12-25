@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en-NZ">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="csrf-token" content="{{ csrf }}">
+  <title>Admin settings Â· ShopSleuth</title>
+  <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='mark.svg') }}">
+  <meta name="color-scheme" content="dark light">
+  <script src="{{ url_for('static', filename='theme.js') }}"></script>
+  <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='admin-nav.css') }}">
+  <script src="{{ url_for('static', filename='admin-nav.js') }}" defer></script>
+  <script src="{{ url_for('static', filename='settings.js') }}" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="topbar">
+    <div class="shell topbar-inner">
+      <a href="{{ url_for('index') }}" class="brand"><img src="{{ url_for('static', filename='mark.svg') }}" alt="" width="32" height="32">ShopSleuth</a>
+      <nav aria-label="Workspace and appearance"><a href="{{ url_for('index') }}">Back to link checker</a>{% include 'theme_toggle.html' %}</nav>
+    </div>
+  </header>
+  <main class="shell workspace" id="main">
+    <section class="admin-intro" aria-labelledby="admin-title">
+      <h1 id="admin-title">Admin settings</h1>
+      <p>Manage the tools ShopSleuth can use in new investigations. Enabling an external provider may incur charges.</p>
+    </section>
+    <div class="admin-layout">
+      <nav class="admin-section-nav" aria-label="Settings sections">
+        <a href="#appearance-title" data-section-link="appearance-title">Appearance</a>
+        <a href="#search-tools" data-section-link="search-tools">Search &amp; AI</a>
+        <a href="#retailer-tools" data-section-link="retailer-tools">Retailer fetch tools</a>
+        <a href="#fetch-health" data-section-link="fetch-health">Fetch diagnostics</a>
+        <a href="#deployment-title" data-section-link="deployment-title">Deployment controls</a>
+        <a href="{{ url_for('admin_identity') }}">Users and sign-in</a>
+        <a href="{{ url_for('admin_notifications') }}">Notifications</a>
+        <a href="{{ url_for('feedback_admin') }}">Feedback reports</a>
+      </nav>
+      <div class="admin-content">
+    <p id="settings-status" role="status" aria-live="polite">Loading settings.</p>
+    <section class="admin-section" aria-labelledby="appearance-title" data-admin-section="appearance-title">
+      <h2 id="appearance-title" tabindex="-1">Appearance</h2>
+      <form id="appearance-form" class="report integration-settings appearance-form" autocomplete="off" hidden>
+        <label for="login-button-text">Login button text</label>
+        <input id="login-button-text" name="login_button_text" maxlength="48" type="text" required aria-describedby="login-label-source">
+        <p id="login-label-source" class="field-help"></p>
+        <p>Changes the label on the signed-out page. Sign-in still uses Authentik.</p>
+        <div class="app-limit-actions">
+          <button type="submit">Save appearance</button>
+          <button type="button" id="reset-login-label" class="secondary">Restore default label</button>
+        </div>
+        <p id="appearance-status" role="status" aria-live="polite"></p>
+      </form>
+    </section>
+    <section class="admin-section" aria-labelledby="search-tools" data-admin-section="search-tools">
+    <h2 id="search-tools" tabindex="-1">Search and analysis</h2>
+    <div class="provider-grid">
+    {% for name, title in [('searxng', 'Local search (SearXNG)'), ('brave', 'Brave Search'), ('web_risk', 'Google Web Risk'), ('openrouter', 'OpenRouter'), ('ollama', 'Ollama (local)')] %}
+    <details class="report provider-card" hidden>
+      <summary><span>{{ title }}</span><span class="provider-state" aria-label="Provider status"></span></summary>
+      <form method="post" action="{{ url_for('admin_settings') }}" autocomplete="off" class="integration-settings" data-provider="{{ name }}" hidden>
+      <p class="provider-status"></p>
+      <label><input name="enabled" type="checkbox"> Enable this provider</label>
+      {% if name == 'searxng' %}
+      <p>Uses the fixed deployment endpoint. Local search takes priority over Brave Search when active.</p>
+      {% elif name == 'ollama' %}
+      <label>Installed model <input name="model" type="text" maxlength="128" placeholder="model:tag"></label>
+      <p>Requires an approved local Ollama endpoint. Enabling Ollama switches off OpenRouter without deleting its saved configuration.</p>
+      {% else %}
+      <label>Replace credential
+        <input name="secret" type="password" maxlength="512" autocomplete="new-password" spellcheck="false">
+      </label>
+      <p>Leave blank to keep the existing credential. It is never displayed.</p>
+      <label><input name="clear_secret" type="checkbox"> Remove credential and disable provider</label>
+      {% endif %}
+      {% if name == 'openrouter' %}
+      <label>Model <input name="model" type="text" maxlength="128" placeholder="provider/model"></label>
+      <label>Input price (USD per million tokens) <input name="input_usd_per_million" type="text" inputmode="decimal" maxlength="13"></label>
+      <label>Output price (USD per million tokens) <input name="output_usd_per_million" type="text" inputmode="decimal" maxlength="13"></label>
+      <label>Maximum estimated cost per request (USD, up to 0.02) <input name="max_estimated_usd" type="text" inputmode="decimal" maxlength="13"></label>
+      <p>The estimate uses the prices you enter; it is not a provider spending limit. Enabling OpenRouter switches off Ollama.</p>
+      {% endif %}
+      <button type="submit">Save {{ title }}</button>
+      </form>
+    </details>
+    {% endfor %}
+    </div></section>
+    <section class="admin-section" aria-labelledby="retailer-tools" data-admin-section="retailer-tools">
+    <h2 id="retailer-tools" tabindex="-1">Retailer fetch tools</h2>
+    <p>Direct fetch always runs first. These optional tools render public product pages that loaded successfully but did not include product details. ShopSleuth does not retry blocked or rate-limited pages through a rendering service. Reorder optional rendering tiers below. Deployment-owned priorities stay locked.</p>
+    <form id="tier-order" class="report integration-settings" hidden>
+      <h3>Fetch tier order</h3>
+      <ol id="tier-list"></ol>
+      <button type="submit">Save tier order</button>
+      <p id="tier-status" role="status"></p>
+    </form>
+    <div class="provider-grid">
+    {% for name, title in [('firecrawl', 'Firecrawl'), ('browserless', 'Browserless (self-hosted)'), ('browserless_cloud', 'Browserless Cloud')] %}
+    <details class="report provider-card" hidden>
+      <summary><span>{{ title }}</span><span class="provider-state" aria-label="Provider status"></span></summary>
+      <form method="post" action="{{ url_for('admin_settings') }}" autocomplete="off" class="integration-settings" data-provider="{{ name }}" hidden>
+      <p class="provider-status"></p>
+      <label><input name="enabled" type="checkbox"> Enable this provider</label>
+
+      {% if name == 'browserless_cloud' %}
+      <label>Region
+        <select name="endpoint">
+          <option value="https://production-sfo.browserless.io">San Francisco (production-sfo.browserless.io)</option>
+          <option value="https://production-lon.browserless.io">London (production-lon.browserless.io)</option>
+          <option value="https://production-ams.browserless.io">Amsterdam (production-ams.browserless.io)</option>
+        </select>
+      </label>
+      <label>Monthly request cap (UTC)
+        <input name="monthly_limit" type="number" min="1" max="1000" step="1">
+      </label>
+      <p>This counts ShopSleuth attempts, including failures. It is not a limit on Browserless billing units or requests from other apps.</p>
+      {% else %}
+      <label>Service URL <input name="endpoint" type="url" list="{{ name }}-approved" maxlength="150" placeholder="http://approved-address:port"></label>
+      <datalist id="{{ name }}-approved"></datalist>
+      <p>Enter a private service URL, or select an approved origin. A draft can be saved before deployment approval. It cannot be used until the service has verified network isolation and an approved route.</p>
+      <button type="button" class="secondary" data-probe="{{ name }}">Test saved connection</button>
+      <p data-probe-status="{{ name }}" role="status">Tests reachability only, without credentials or retailer requests.</p>
+      {% endif %}
+      <label>Replace credential
+        <input name="secret" type="password" maxlength="512" autocomplete="new-password" spellcheck="false">
+      </label>
+      <p>Leave blank to keep the existing credential. It is never displayed.</p>
+      <label><input name="clear_secret" type="checkbox"> Remove credential and disable provider</label>
+      <button type="submit">Save {{ title }}</button>
+      </form>
+    </details>
+    {% endfor %}
+    </div></section>
+    <section class="admin-section" aria-labelledby="fetch-health" data-admin-section="fetch-health">
+      <h2 id="fetch-health" tabindex="-1">Fetch diagnostics</h2>
+      <section class="report">
+      <h3>Renderer outcomes (last seven days)</h3>
+      <p>Aggregate outcomes from live fetch attempts; no submitted URLs or user data are recorded here.</p>
+      <button id="refresh-fetch" class="secondary" type="button">Refresh</button>
+      <p id="fetch-status" role="status"></p>
+      <dl id="fetch-metrics" class="health-details"></dl>
+      </section>
+    </section>
+    <section class="admin-section deployment-note" aria-labelledby="deployment-title" data-admin-section="deployment-title">
+    <h2 id="deployment-title" tabindex="-1">Deployment controls</h2>
+    <p id="deployment-controls">Only app limits can change here. Manage Authentik, network rules, storage, encryption keys, restarts and releases outside ShopSleuth.</p>
+    <div class="provider-grid">
+      <section class="report" aria-labelledby="health-title">
+        <div class="health-heading">
+          <h3 id="health-title">Service health</h3>
+          <button type="button" class="secondary" id="refresh-health">Refresh health</button>
+        </div>
+        <p id="health-status" role="status" aria-live="polite">Loading health.</p>
+        <dl id="health-details" class="health-details" hidden>
+          <dt>Web version</dt><dd data-health="web_release"></dd>
+          <dt>Worker version</dt><dd data-health="worker_release"></dd>
+          <dt>Database</dt><dd data-health="storage"></dd>
+          <dt>Worker check-in</dt><dd data-health="worker_status"></dd>
+          <dt>Queued jobs</dt><dd data-health="queued"></dd>
+          <dt>Running jobs</dt><dd data-health="running"></dd>
+        </dl>
+      </section>
+      <form id="app-settings" class="report integration-settings" autocomplete="off" hidden>
+        <h3>App limits</h3>
+        <p>Limits apply to new submissions or fetches. Existing work is not cancelled.</p>
+        <label for="max-active-jobs">Maximum queued and running jobs</label>
+        <input id="max-active-jobs" name="max_active_jobs" type="number" min="1" max="50" step="1" required aria-describedby="max-active-origin">
+        <p class="field-help" id="max-active-origin" data-origin="max_active_jobs"></p>
+        <label for="jobs-per-hour">New jobs per user per hour</label>
+        <input id="jobs-per-hour" name="jobs_per_hour" type="number" min="1" max="30" step="1" required aria-describedby="per-hour-origin">
+        <p class="field-help" id="per-hour-origin" data-origin="jobs_per_hour"></p>
+        <label for="retailer-read-seconds">Direct retailer read timeout (seconds)</label>
+        <input id="retailer-read-seconds" name="retailer_read_seconds" type="number" min="2" max="8" step="1" required aria-describedby="read-origin read-scope">
+        <p class="field-help" id="read-origin" data-origin="retailer_read_seconds"></p>
+        <p id="read-scope">Applies to each direct retailer request. Search and rendering keep their own limits.</p>
+        <div class="app-limit-actions">
+          <button type="submit">Save app limits</button>
+          <button id="reset-app-limits" type="button" class="secondary">Use deployment defaults</button>
+        </div>
+        <p id="app-settings-status" role="status" aria-live="polite"></p>
+      </form>
+    </div>
+    <p>Admin access expires after 20 minutes. Sign out and back in to renew it.</p>
+    </section>
+      </div>
+    </div>
+  </main>
+</body>
+</html>

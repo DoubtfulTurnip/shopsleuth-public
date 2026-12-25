@@ -1,0 +1,71 @@
+name: Plan ShopSleuth release
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  actions: write
+  contents: write
+  pull-requests: read
+
+concurrency:
+  group: shopsleuth-release-plan
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.head_branch == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Tag the verified release and dispatch image promotion
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_SHA: ${{ github.event.workflow_run.head_sha }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import subprocess
+          import sys
+          sys.path.insert(0, "scripts")
+          from release_plan import TAG, plan
+
+          def command(*args):
+              return subprocess.check_output(args, text=True).strip()
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          sha = os.environ["RELEASE_SHA"]
+          default = os.environ["DEFAULT_BRANCH"]
+          subprocess.run(["git", "merge-base", "--is-ancestor", sha, f"origin/{default}"], check=True)
+          prs = json.loads(command("gh", "api", f"repos/{repo}/commits/{sha}/pulls"))
+          pr = next((item for item in prs if item.get("merge_commit_sha") == sha
+                     and item.get("merged_at") and item["base"]["ref"] == default), None)
+          if not pr:
+              print("No matching merged PR; no automatic release.")
+              raise SystemExit(0)
+          tags = command("git", "tag", "--list", "v*").splitlines()
+          paths = command("git", "diff", "--name-only", f"{sha}^1", sha, "--").splitlines()
+          tag = plan(pr, paths, tags)
+          if not tag:
+              print("This PR does not require a release.")
+              raise SystemExit(0)
+          for existing in tags:
+              if not TAG.fullmatch(existing):
+                  continue
+              tagged = command("git", "rev-list", "-n", "1", existing)
+              if subprocess.run(["git", "merge-base", "--is-ancestor", sha, tagged]).returncode == 0:
+                  print("This revision is already covered by a release tag.")
+                  raise SystemExit(0)
+          command("gh", "api", "-X", "POST", f"repos/{repo}/git/refs",
+                  "-f", f"ref=refs/tags/{tag}", "-f", f"sha={sha}")
+          subprocess.run(["gh", "workflow", "run", "docker-build.yml", "--ref", tag,
+                          "--repo", repo], check=True)
+          PY

@@ -1,0 +1,335 @@
+"""ShopSleuth web entry point."""
+import json
+import secrets
+import sqlite3
+import time
+from pathlib import Path
+
+from authlib.integrations.flask_client import OAuth
+from flask import Flask, abort, jsonify, redirect, render_template, request, session
+from flask.sessions import SessionInterface, SessionMixin
+
+from . import community, feedback, identity as identity_store, identity_http, notifications, notifications_http, profile
+from .config import Config
+from .policy import LOGIN_DEFAULT, LOGIN_FIELD, release, semantic_version
+from .db import QueueFull, connection, deployment_health, enqueue, get_job, initialise
+from .fetch import UnsafeURL, normalise
+from .settings import InvalidSettings, RevisionConflict, SettingsUnavailable, app_policy, read_settings, save_settings
+
+
+ADMIN_AGE = 20 * 60
+
+
+class StoredSession(dict, SessionMixin):
+    def __init__(self, sid, data=None):
+        super().__init__(data or {})
+        self.sid = sid
+
+
+class DatabaseSessions(SessionInterface):
+    def open_session(self, app, incoming):
+        sid = incoming.cookies.get(self.get_cookie_name(app), "")
+        if len(sid) == 43:
+            with connection(app.config["DATABASE"]) as db:
+                row = db.execute(
+                    "SELECT data FROM sessions WHERE id=? AND expires>?", (sid, int(time.time()))
+                ).fetchone()
+            if row:
+                return StoredSession(sid, json.loads(row["data"]))
+        return StoredSession(secrets.token_urlsafe(32))
+
+    def save_session(self, app, data, response):
+        cookie = self.get_cookie_name(app)
+        # GET requests such as status polling must neither extend nor recreate a session.
+        if not getattr(data, "needs_save", False):
+            return
+        if not data:
+            response.delete_cookie(cookie, secure=True, httponly=True, samesite="Lax")
+            return
+        age = (8 * 3600) if data.get("owner") else 600
+        with connection(app.config["DATABASE"]) as db:
+            db.execute(
+                "INSERT INTO sessions VALUES (?, ?, ?) ON CONFLICT(id) "
+                "DO UPDATE SET data=excluded.data, expires=excluded.expires",
+                (data.sid, json.dumps(data), int(time.time()) + age),
+            )
+        response.set_cookie(cookie, data.sid, max_age=age, secure=True, httponly=True, samesite="Lax")
+
+
+def revoke(database):
+    with connection(database) as db:
+        cursor = db.execute("DELETE FROM sessions WHERE id=? AND expires>?", (session.sid, int(time.time())))
+        return cursor.rowcount == 1
+
+
+def create_app(settings=None):
+    app = Flask(__name__)
+    app.config.from_object(Config)
+    if settings:
+        app.config.update(settings)
+    Config.require_auth(app.config)
+    database = app.config["DATABASE"]
+    Path(database).parent.mkdir(parents=True, exist_ok=True)
+    initialise(database)
+    app.session_interface = DatabaseSessions()
+    issuer = app.config["OIDC_ISSUER"]
+    oauth = OAuth(app)
+    bootstrap = Config.deployment_client(app.config)
+    authentik = oauth.register(
+        "authentik", **bootstrap,
+        server_metadata_url=issuer + ".well-known/openid-configuration",
+        client_kwargs={"scope": "openid profile", "code_challenge_method": "S256", "timeout": 8},
+    )
+
+    def has_admin_access():
+        return bool(session.get("owner") and session.get("admin_group") in app.config["OIDC_ADMIN_GROUPS"]
+                    and session.get("admin_until", 0) > int(time.time()))
+
+    identity_http.register(app, database, has_admin_access)
+    notifications_http.register(app, database, has_admin_access)
+    app.config.setdefault("FEEDBACK_NOTIFY", lambda event: notifications.enqueue(database, event))
+    feedback.register(app, database, has_admin_access)
+
+    def current_identity():
+        state = identity_store.available(database, app.config)
+        active = state.get("active")
+        if active:
+            return state, identity_http.auth_client(app.config, "authentik", active), active["id"]
+        return state, authentik, "deployment"
+
+    @app.before_request
+    def require_session():
+        if request.endpoint in {"index", "login", "callback", "health", "static"}:
+            return None
+        if not session.get("owner"):
+            return jsonify(error="Sign in to continue."), 401
+        if request.method == "POST":
+            token = request.headers.get("X-CSRF-Token", "")
+            expected = session.get("csrf")
+            if not expected or not secrets.compare_digest(token.encode(), expected.encode()):
+                abort(403)
+        return None
+
+    @app.after_request
+    def response_headers(response):
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
+            "img-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+        )
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        return response
+
+    @app.get("/health")
+    def health():
+        return {"status": "ok"}
+
+    @app.get("/")
+    def index():
+        signed_in = bool(session.get("owner"))
+        login_button_text = LOGIN_DEFAULT
+        if not signed_in:
+            try:
+                login_button_text = app_policy(database, app.config["SHOPSLEUTH_SETTINGS_KEY"])[LOGIN_FIELD]
+            except sqlite3.Error:
+                pass  # Keep the sign-in link usable if optional appearance storage is unavailable.
+        stats = {"available": False}
+        if signed_in:
+            try:
+                stats = community.summary(database)
+            except sqlite3.Error:
+                pass
+        return render_template("index.html", signed_in=signed_in, login_button_text=login_button_text,
+                               is_admin=has_admin_access(), csrf=session.get("csrf", ""),
+                               sources=community.SOURCES, stats=stats)
+
+    @app.get("/profile")
+    def profile_page():
+        return render_template("profile.html", csrf=session["csrf"])
+
+    @app.route("/api/profile", methods=["GET", "POST"])
+    def profile_settings():
+        key = app.config["SHOPSLEUTH_SETTINGS_KEY"]
+        owner = session["owner"]
+        secret = app.config["SECRET_KEY"]
+        try:
+            if request.method == "GET":
+                return jsonify(profile.read_profile(database, key, owner, secret))
+            return jsonify(profile.save_profile(database, key, owner, secret, request.get_json(silent=True)))
+        except InvalidSettings as error:
+            return jsonify(error=str(error)), 400
+        except RevisionConflict:
+            return jsonify(error="Profile changed. Reload before saving again."), 409
+        except (SettingsUnavailable, sqlite3.Error):
+            return jsonify(error="Encrypted profile storage unavailable."), 503
+
+    @app.get("/admin/settings")
+    def admin_page():
+        if not has_admin_access():
+            abort(403)
+        return render_template("admin_settings.html", csrf=session["csrf"])
+
+    @app.get("/api/admin/health")
+    def admin_health():
+        if not has_admin_access():
+            abort(403)
+        try:
+            return jsonify(web_release=release(), version=semantic_version(), **deployment_health(database))
+        except sqlite3.Error:
+            return jsonify(error="The database did not respond."), 503
+
+    @app.post("/api/admin/renderer-probe")
+    def admin_renderer_probe():
+        if not has_admin_access():
+            abort(403)
+        from .renderers import probe
+        document = request.get_json(silent=True)
+        if not isinstance(document, dict) or set(document) != {"provider"} or document["provider"] not in ("firecrawl", "browserless"):
+            return jsonify(error="Choose an approved renderer."), 400
+        settings = read_settings(database, app.config["SHOPSLEUTH_SETTINGS_KEY"])
+        provider = document["provider"]
+        endpoint = settings["providers"][provider]["endpoint"]
+        if not settings["editable"] or not endpoint:
+            return jsonify(error="Save a deployment-approved endpoint first."), 400
+        return jsonify(message="Endpoint reachable. Credentials and rendering were not tested."
+                       if probe(provider, endpoint) else "Endpoint did not respond to the reachability check.")
+
+    @app.get("/api/admin/fetch-health")
+    def admin_fetch_health():
+        if not has_admin_access():
+            abort(403)
+        from .db import fetch_health
+        try:
+            snapshot = fetch_health(database)
+            current = read_settings(database, app.config["SHOPSLEUTH_SETTINGS_KEY"])
+            snapshot["cloud_cap"] = current["providers"]["browserless_cloud"]["monthly_limit"]
+            return jsonify(snapshot)
+        except sqlite3.Error:
+            return jsonify(error="Fetch diagnostics unavailable."), 503
+
+    @app.route("/api/admin/settings", methods=["GET", "POST"])
+    def admin_settings():
+        if not has_admin_access():
+            abort(403)
+        key = app.config["SHOPSLEUTH_SETTINGS_KEY"]
+        if request.method == "GET":
+            return jsonify(read_settings(database, key))
+        try:
+            return jsonify(save_settings(database, key, request.get_json(silent=True)))
+        except InvalidSettings as error:
+            return jsonify(error=str(error)), 400
+        except RevisionConflict:
+            return jsonify(error="Settings changed. Reload before saving again."), 409
+        except SettingsUnavailable:
+            return jsonify(error="Encrypted settings storage is unavailable."), 503
+
+    @app.get("/login")
+    def login():
+        if session.get("owner"):
+            return redirect("/")
+        session.needs_save = True
+        try:
+            _, client, binding = current_identity()
+            session["oidc_login_binding"] = binding
+            return client.authorize_redirect(app.config["APP_URL"] + "/oauth/callback")
+        except Exception:
+            app.logger.warning("OIDC authorisation unavailable")
+            return "Sign-in is currently unavailable.", 503
+
+    @app.get("/oauth/callback")
+    def callback():
+        if session.get("owner"):
+            if session.get("oidc_trial"):
+                return identity_http.verify_callback(app, database, has_admin_access)
+            return redirect("/")
+        if not session or not revoke(database):
+            return "Sign-in expired. Return to the home page and try again.", 400
+        session.needs_save = True
+        try:
+            current, client, binding = current_identity()
+            if session.get("oidc_login_binding", "deployment") != binding:
+                raise ValueError("OIDC settings changed during sign-in")
+            token = client.authorize_access_token()
+            identity = token["userinfo"]
+            if identity.get("iss") != issuer or not isinstance(identity.get("sub"), str) or not identity["sub"]:
+                raise ValueError("Unexpected identity")
+            groups = identity.get("groups", [])
+            if not isinstance(groups, list) or not set(Config.member_groups(app.config)).intersection(
+                group for group in groups if isinstance(group, str)
+            ):
+                session.clear()
+                return "Your account does not have access to ShopSleuth.", 403
+        except Exception:
+            app.logger.warning("OIDC callback rejected")
+            session.clear()
+            return "Sign-in could not be completed. Return to the home page and try again.", 400
+        session.clear()
+        session.sid = secrets.token_urlsafe(32)
+        admin_group = next((group for group in app.config["OIDC_ADMIN_GROUPS"] if group in groups), None)
+        member_groups = current.get("groups", Config.member_groups(app.config))
+        if not admin_group and not any(g in groups for g in member_groups):
+            return "Your account does not have access to ShopSleuth.", 403
+        owner = json.dumps([issuer, identity["sub"]])
+        try:
+            identity_store.observe(database, owner, identity, bool(admin_group), app.config["SECRET_KEY"])
+        except sqlite3.Error:
+            app.logger.warning("Could not record app sign-in in directory")
+        session.update(owner=owner, csrf=secrets.token_urlsafe(32))
+        if admin_group:
+            session.update(admin_group=admin_group, admin_until=int(time.time()) + ADMIN_AGE)
+        return redirect("/")
+
+    @app.post("/logout")
+    def logout():
+        revoke(database)
+        session.clear()
+        session.needs_save = True
+        return "", 204
+
+    @app.post("/api/jobs")
+    def create_job():
+        body = request.get_json(silent=True)
+        raw = body.get("url") if isinstance(body, dict) else None
+        if not isinstance(raw, str):
+            return jsonify(error="Enter a website or product URL."), 400
+        try:
+            url = normalise(raw.strip(), app.config["BLOCKED_SUFFIXES"])
+            limits = app_policy(database, app.config["SHOPSLEUTH_SETTINGS_KEY"])
+            context = community.prepare(app.config["SECRET_KEY"], session["owner"], url, body)
+            job_id = enqueue(database, session["owner"], url, max_active_jobs=limits["max_active_jobs"],
+                             jobs_per_hour=limits["jobs_per_hour"], context=context)
+        except UnsafeURL as error:
+            return jsonify(error=str(error)), 400
+        except QueueFull:
+            return jsonify(error="Investigation limit reached. Try again later."), 429
+        except ValueError as error:
+            return jsonify(error=str(error)), 400
+        return jsonify(id=job_id), 202
+
+    @app.get("/api/jobs/<job_id>")
+    def job(job_id):
+        result = get_job(database, session["owner"], job_id)
+        if result is None:
+            abort(404)
+        with connection(database) as db:
+            context = db.execute(
+                "SELECT job_context.payload FROM job_context JOIN jobs ON jobs.id=job_context.job_id "
+                "WHERE jobs.owner=? AND jobs.id=?", (session["owner"], job_id)
+            ).fetchone()
+        if context:
+            data = community.decode(app.config["SECRET_KEY"], context["payload"])
+            if data:
+                result["context"] = {"source": community.SOURCES.get(data["source"], ""), "notes": data["notes"]}
+        return jsonify(result)
+
+    @app.route("/api/profile/statistics", methods=["GET", "POST"])
+    def profile_statistics():
+        if request.method == "POST":
+            body = request.get_json(silent=True)
+            if not isinstance(body, dict) or set(body) != {"enabled"} or type(body["enabled"]) is not bool:
+                return jsonify(error="Choose whether to include anonymous statistics."), 400
+            community.set_sharing(database, session["owner"], body["enabled"])
+        return jsonify(enabled=community.sharing_enabled(database, session["owner"]))
+
+    return app

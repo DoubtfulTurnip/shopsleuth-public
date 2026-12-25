@@ -1,0 +1,161 @@
+"""Opt-in ordinary product page rendering through fixed, approved providers."""
+import json
+import re
+import time
+from urllib.parse import urlsplit
+
+import urllib3
+from bs4 import BeautifulSoup
+
+from .fetch import MAX_BYTES, UnsafeURL, normalise, pinned_ip
+from .private_endpoints import effective
+from .searx import PRIVATE_WORDS, PRODUCT_PARENTS
+
+LABELS = {"firecrawl": "Firecrawl", "browserless": "Browserless (self-hosted)",
+          "browserless_cloud": "Browserless Cloud"}
+CLOUD_ENDPOINTS = {f"https://production-{region}.browserless.io" for region in ("sfo", "lon", "ams")}
+DEFAULT_CLOUD_ENDPOINT = "https://production-sfo.browserless.io"
+READ_LIMIT = 2 * MAX_BYTES
+
+
+class RenderingUnavailable(ValueError):
+    pass
+
+
+class RenderingRefused(ValueError):
+    pass
+
+
+def deployment_endpoint(name, selected=None):
+    # The rendering service must itself isolate redirects and subresources.
+    return effective(name, selected) if name in ("firecrawl", "browserless") else ""
+
+
+def product_url(url, blocked):
+    try:
+        if url != normalise(url, blocked):
+            return False
+        parts = urlsplit(url)
+    except UnsafeURL:
+        return False
+    # Deliberately exclude query values, encoded path components, and anything
+    # outside a recognisable public product route.
+    path = parts.path.strip("/").lower().split("/")
+    return (
+        parts.scheme == "https" and not parts.query and 2 <= len(path) <= 4
+        and path[-2] in PRODUCT_PARENTS
+        and all(re.fullmatch(r"[a-z0-9][a-z0-9-]{0,119}", component) for component in path)
+        and not (set(re.split(r"[/\W_]+", parts.path.lower())) & PRIVATE_WORDS)
+    )
+
+
+def is_challenge(soup):
+    title = soup.title.get_text(" ", strip=True).lower() if soup.title else ""
+    return any(needle in title for needle in (
+        "just a moment", "access denied", "verify you are human", "request blocked",
+        "security check", "checking your browser", "too many requests", "robot or human", "attention required",
+    ))
+
+
+def check_status(status):
+    if str(status) in {"401", "403", "429", "451"}:
+        raise RenderingRefused
+    if str(status) != "200":
+        raise RenderingUnavailable
+
+
+def render(name, config, url, blocked, reserve):
+    if name not in LABELS or not product_url(url, blocked):
+        raise RenderingUnavailable
+    try:
+        pinned_ip(urlsplit(url).hostname, 443)
+    except (OSError, UnsafeURL):
+        raise RenderingRefused from None
+    cloud = name == "browserless_cloud"
+    endpoint = config["endpoint"]
+    if cloud:
+        if endpoint not in CLOUD_ENDPOINTS or not config.get("secret") or not reserve:
+            raise RenderingUnavailable
+        if not reserve(config["monthly_limit"]):
+            raise RenderingUnavailable("ShopSleuth’s monthly Browserless Cloud request cap was reached.")
+    elif not endpoint or endpoint != deployment_endpoint(name, endpoint):
+        raise RenderingUnavailable
+
+    firecrawl = name == "firecrawl"
+    headers = {"Content-Type": "application/json", "Accept-Encoding": "identity"}
+    if config.get("secret"):
+        headers["Authorization"] = "Bearer " + config["secret"]
+    request = {"url": url}
+    if firecrawl:
+        request.update(formats=["rawHtml"], timeout=12000)
+    path = "/v1/scrape" if firecrawl else "/content"
+    # Bounded read, no environment proxies, redirects, credentials in URLs or
+    # retries. No bot-solving, traffic-masking or browser scripting parameters.
+    pool = urllib3.PoolManager(cert_reqs="CERT_REQUIRED")
+    response = None
+    deadline = time.monotonic() + 16
+    try:
+        response = pool.request("POST", endpoint + path, body=json.dumps(request).encode(),
+                                headers=headers, redirect=False, retries=False,
+                                timeout=urllib3.Timeout(connect=3, read=13, total=15),
+                                preload_content=False, decode_content=False)
+        if response.status in (403, 429, 451):
+            raise RenderingRefused
+        if response.status != 200 or response.headers.get("Content-Encoding", "identity").lower() != "identity":
+            raise RenderingUnavailable
+        data = bytearray()
+        while time.monotonic() < deadline and len(data) <= READ_LIMIT:
+            chunk = response.read1(min(16384, READ_LIMIT + 1 - len(data)), decode_content=False)
+            if not chunk:
+                break
+            data.extend(chunk)
+        else:
+            raise RenderingUnavailable
+        data = bytes(data)
+        if firecrawl:
+            content = json.loads(data)
+            if content.get("success") is not True:
+                raise RenderingUnavailable
+            result = content["data"]
+            metadata = result["metadata"]
+            check_status(metadata.get("statusCode"))
+            reported = metadata.get("url", metadata.get("sourceURL"))
+            if reported != url:
+                raise RenderingRefused
+            data = result["rawHtml"].encode()
+        else:
+            check_status(response.headers.get("X-Response-Code"))
+            if response.headers.get("X-Response-URL", url) != url:
+                raise RenderingRefused
+            if response.headers.get("Content-Type", "").split(";")[0].lower() != "text/html":
+                raise RenderingUnavailable
+        if not data or len(data) > MAX_BYTES:
+            raise RenderingUnavailable
+        if is_challenge(BeautifulSoup(data, "html.parser")):
+            raise RenderingRefused
+        return data
+    except (urllib3.exceptions.HTTPError, OSError, KeyError, TypeError, AttributeError, UnicodeError, json.JSONDecodeError):
+        raise RenderingUnavailable from None
+    finally:
+        if response is not None:
+            response.close()
+        pool.clear()
+
+
+def probe(name, endpoint):
+    """Only a saved, approved private origin. No credentials or page render."""
+    if name not in ("firecrawl", "browserless") or not endpoint or endpoint != deployment_endpoint(name, endpoint):
+        return False
+    pool = urllib3.PoolManager(cert_reqs="CERT_REQUIRED")
+    response = None
+    try:
+        response = pool.request("GET", endpoint + "/", redirect=False, retries=False,
+                                timeout=urllib3.Timeout(connect=2, read=2, total=3),
+                                preload_content=False, decode_content=False)
+        return 100 <= response.status < 600
+    except (urllib3.exceptions.HTTPError, OSError):
+        return False
+    finally:
+        if response is not None:
+            response.close()
+        pool.clear()

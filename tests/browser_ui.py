@@ -1,0 +1,292 @@
+"""Optional Chromium smoke test: pip install playwright; python tests/browser_ui.py."""
+import json
+import os
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+from unittest.mock import patch
+
+from cryptography.fernet import Fernet
+from playwright.sync_api import expect, sync_playwright
+from werkzeug.serving import make_server
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from shopsleuth.db import connection, worker_checkin
+from shopsleuth.identity import observe
+from shopsleuth.web import create_app
+
+SID = "s" * 43
+CSRF = "ui-test-token"
+URL = "https://www.jbhifi.co.nz/products/breville-nespresso-creatista-plus-coffee-machine-sea-salt"
+REPORT = {"recommendation": "Insufficient information", "confidence": "Low",
+          "summary": "The retailer's stock could not be verified.", "ai_explanation": None,
+          "evidence": [{"source": "Independent search reference",
+                       "url": "https://example.com/" + "long-content" * 18,
+                       "facts": ["Search result only. Stock unverified."], "id": "E1",
+                       "checked": "2026-12-21T00:00:00Z"}],
+          "limitations": ["The retailer rate limited this request (HTTP 429)."]}
+
+
+def exercise(browser, base, width, height, output):
+    context = browser.new_context(ignore_https_errors=True, viewport={"width": width, "height": height})
+    page = context.new_page()
+    failures = []
+    page.on("pageerror", lambda error: failures.append(str(error)))
+    page.goto(base)
+    expect(page.get_by_role("link", name="Sign in with Authentik")).to_be_visible()
+    def scheme():
+        return page.evaluate("getComputedStyle(document.documentElement).colorScheme")
+    assert scheme() == "dark", "Dark mode must be the default"
+    page.get_by_role("button", name="Use light theme").click()
+    assert scheme() == "light"
+    page.reload()
+    assert scheme() == "light"
+    page.get_by_role("button", name="Use dark theme").click()
+    assert scheme() == "dark"
+    expect(page.get_by_role("textbox", name="Website or product URL")).to_have_count(0)
+    assert page.request.get(base + "/api/admin/settings").status == 401
+    context.add_cookies([{"name": "__Host-shopsleuth", "value": SID, "url": base, "secure": True}])
+    page.reload()
+    field = page.get_by_role("textbox", name="Website or product URL")
+    action = page.get_by_role("button", name="Check this link")
+    expect(field).to_be_visible()
+    expect(action).to_be_visible()
+    field_rect, action_rect = field.bounding_box(), action.bounding_box()
+    if width < 700:
+        assert action_rect["y"] > field_rect["y"]
+        assert abs(action_rect["width"] - field_rect["width"]) <= 1
+    else:
+        assert abs(action_rect["y"] - field_rect["y"]) <= 1
+    assert action_rect["height"] >= 44 and field_rect["height"] >= 44
+    field.fill(URL)
+    posted = []
+    def post_job(route):
+        posted.append(route.request.post_data_json)
+        assert route.request.headers.get("x-csrf-token") == CSRF
+        route.fulfill(status=202, json={"id": "local-preview"})
+    page.route("**/api/jobs", post_job)
+    states = iter([{"status": "queued"}, {"status": "running"}, {"status": "done", "report": REPORT}])
+    page.route("**/api/jobs/local-preview", lambda route: route.fulfill(json=next(states)))
+    action.click()
+    expect(page.get_by_role("status")).to_contain_text("Queued")
+    expect(page.get_by_role("status")).to_contain_text("www.jbhifi.co.nz")
+    expect(action).to_be_disabled()
+    expect(field).not_to_be_editable()
+    if output:
+        page.screenshot(path=str(output / f"progress-{width}.png"))
+    expect(page.get_by_role("status")).to_contain_text("Checking sources")
+    expect(page.get_by_role("status")).to_contain_text("Report ready")
+    expect(page.get_by_role("link", name="View report")).to_have_attribute("href", "#headline")
+    expect(page.get_by_text("Insufficient information", exact=True)).to_be_visible()
+    expect(page.get_by_text("The retailer rate limited this request (HTTP 429).")).to_be_visible()
+    expect(action).to_be_enabled()
+    assert posted == [{"url": URL}]
+    assert page.evaluate("document.documentElement.scrollWidth === window.innerWidth")
+    if output:
+        page.screenshot(path=str(output / f"report-{width}.png"), full_page=True)
+    page.unroute("**/api/jobs", post_job)
+    page.route("**/api/jobs", lambda route: route.fulfill(status=401))
+    action.click()
+    expect(page.get_by_role("status")).to_contain_text("Your session expired")
+    expect(field).to_have_value(URL)
+    expect(action).to_be_enabled()
+    # New account, feedback and statistics routes use the real session and SQLite fixtures.
+    expect(page.get_by_role("heading", name="Community statistics")).to_be_visible()
+    page.get_by_text("Optional details", exact=True).click()
+    page.get_by_label("Where did you see it?").select_option("instagram")
+    page.get_by_label("Your notes (optional)").fill("Synthetic notes")
+    page.get_by_label("Is the item sensitive?").select_option("sensitive")
+    page.get_by_role("link", name="Profile").click()
+    expect(page.get_by_role("heading", name="Your profile")).to_be_visible()
+    preference = page.get_by_role("checkbox", name="Include my activity in community statistics")
+    expect(preference).to_be_checked()
+    preference.uncheck()
+    page.get_by_role("button", name="Save preference").click()
+    expect(page.locator("#statistics-status")).to_have_text("Preference saved.")
+    page.reload()
+    expect(preference).not_to_be_checked()
+    preference.check()
+    page.get_by_role("button", name="Save preference").click()
+    expect(page.locator("#statistics-status")).to_have_text("Preference saved.")
+    expect(page.get_by_role("heading", name="Your API keys")).to_be_visible()
+    expect(page.get_by_role("heading", name="Brave Search")).to_be_visible()
+    assert page.evaluate("document.documentElement.scrollWidth === window.innerWidth")
+    page.goto(base + "/feedback")
+    page.get_by_label("Summary").fill("Synthetic feedback " + str(width))
+    page.get_by_label("Description").fill("Fixture only.")
+    page.get_by_role("button", name="Send feedback").click()
+    expect(page.get_by_role("heading", name="Synthetic feedback " + str(width))).to_be_visible()
+    page.goto(base + "/admin/reports")
+    item = page.locator("article").filter(has_text="Synthetic feedback " + str(width))
+    item.get_by_label("Status", exact=True).select_option("resolved")
+    item.get_by_label("Resolution (visible to reporter)").fill("Resolved in fixture.")
+    item.get_by_role("button", name="Save resolution").click()
+    expect(item.locator(".feedback-badge").filter(has_text="Resolved")).to_be_visible()
+    assert page.evaluate("document.documentElement.scrollWidth === window.innerWidth")
+    page.goto(base + "/admin/notifications")
+    panel = page.locator('form[data-channel="smtp"]')
+    expect(panel.get_by_label("SMTP host and port")).to_be_enabled()
+    panel.get_by_label("SMTP host and port").fill("mail.example.test:587")
+    panel.get_by_role("button", name="Save settings").click()
+    expect(page.locator("#notification-status")).to_have_text("Settings saved.")
+    expect(panel.get_by_role("button", name="Send test notification")).to_be_disabled()
+    assert page.evaluate("document.documentElement.scrollWidth === window.innerWidth")
+    page.goto(base + "/admin/settings")
+    expect(page.get_by_role("heading", name="Admin settings", exact=True)).to_be_visible()
+    settings_nav = page.get_by_role("navigation", name="Settings sections")
+    appearance = settings_nav.get_by_role("link", name="Appearance")
+    fetch_tools = settings_nav.get_by_role("link", name="Retailer fetch tools")
+    deployment = settings_nav.get_by_role("link", name="Deployment controls")
+    expect(appearance).to_have_attribute("aria-current", "location")
+    expect(page.locator("#retailer-tools")).to_be_hidden()
+    fetch_tools.focus()
+    fetch_tools.press("Enter")
+    expect(page.locator("#retailer-tools")).to_be_focused()
+    expect(fetch_tools).to_have_attribute("aria-current", "location")
+    expect(page.locator("#appearance-title")).to_be_hidden()
+    firecrawl = page.locator("details:has(form[data-provider='firecrawl'])")
+    firecrawl.locator("summary").click()
+    expect(firecrawl.get_by_label("Service URL")).to_be_enabled()
+    firecrawl.get_by_label("Service URL").fill("http://10.10.10.30:3000")
+    firecrawl.get_by_role("button", name="Save Firecrawl").click()
+    expect(firecrawl.get_by_text("Saved draft:", exact=False)).to_be_visible()
+    expect(firecrawl.get_by_label("Service URL")).to_have_value("http://10.10.10.30:3000")
+    page.get_by_role("link", name="Fetch diagnostics").click()
+    expect(page.locator("#fetch-health")).to_be_visible()
+    page.get_by_role("link", name="Retailer fetch tools").click()
+    expect(page.get_by_role("button", name="Save tier order")).to_be_visible()
+    page.get_by_role("button", name="Move Firecrawl down").click()
+    page.get_by_role("button", name="Save tier order").click()
+    expect(page.locator("#tier-status")).to_have_text("Tier order saved.")
+    expect(page.locator("#tier-list li").first).to_contain_text("Browserless (self-hosted)")
+    page.get_by_role("button", name="Move Firecrawl up").click()
+    page.get_by_role("button", name="Save tier order").click()
+    expect(page.locator("#tier-list li").first).to_contain_text("Firecrawl")
+    expect(page).to_have_url(base + "/admin/settings#retailer-tools")
+    cloud = page.locator("details").filter(has_text="Browserless Cloud")
+    expect(cloud.get_by_role("button", name="Save Browserless Cloud")).to_be_hidden()
+    cloud.locator("summary").click()
+    expect(cloud.get_by_role("button", name="Save Browserless Cloud")).to_be_enabled()
+    expect(cloud.get_by_text("Credential: not set", exact=False)).to_be_visible()
+    deployment.click()
+    expect(deployment).to_have_attribute("aria-current", "location")
+    page.go_back()
+    expect(fetch_tools).to_have_attribute("aria-current", "location")
+    page.go_forward()
+    expect(deployment).to_have_attribute("aria-current", "location")
+    page.reload()
+    expect(deployment).to_have_attribute("aria-current", "location")
+    health = page.locator("#health-details")
+    expect(health).to_contain_text("Recently checked in")
+    expect(health).to_contain_text("Reachable")
+    settings_nav.get_by_role("link", name="Search & AI").click()
+    ollama = page.locator("details").filter(has_text="Ollama (local)")
+    ollama.locator("summary").click()
+    expect(ollama.get_by_role("textbox", name="Installed model")).to_be_enabled()
+    ollama.get_by_role("textbox", name="Installed model").fill("qwen3:4b")
+    ollama.get_by_role("checkbox", name="Enable this provider").check()
+    ollama.get_by_role("button", name="Save Ollama (local)").click()
+    expect(page.locator("#settings-status")).to_contain_text("Configure a fixed private Ollama endpoint")
+    appearance.click()
+    label = page.get_by_role("textbox", name="Login button text")
+    expect(label).to_have_value("Sign in with Authentik")
+    label.fill("Continue to ShopSleuth")
+    page.get_by_role("button", name="Save appearance").click()
+    expect(page.locator("#appearance-status")).to_contain_text("Saved")
+    anonymous = browser.new_context(viewport={"width": width, "height": height}, ignore_https_errors=True)
+    landing = anonymous.new_page()
+    landing.goto(base)
+    expect(landing.get_by_role("link", name="Continue to ShopSleuth")).to_have_attribute("href", "/login")
+    anonymous.close()
+    page.get_by_role("button", name="Restore default label").click()
+    expect(label).to_have_value("Sign in with Authentik")
+    deployment.click()
+    queue_limit = page.get_by_role("spinbutton", name="Maximum queued and running jobs")
+    expect(queue_limit).to_have_value("25")
+    queue_limit.fill("20")
+    page.get_by_role("button", name="Save app limits").click()
+    expect(page.locator("#app-settings-status")).to_contain_text("App limits saved")
+    expect(page.locator("#max-active-origin")).to_contain_text("admin panel")
+    page.get_by_role("button", name="Use deployment defaults").click()
+    expect(queue_limit).to_have_value("25")
+    page.get_by_role("button", name="Refresh health").click()
+    expect(health).to_contain_text("Recently checked in")
+    assert page.evaluate("document.documentElement.scrollWidth === window.innerWidth")
+    assert not failures, failures
+    if output:
+        page.screenshot(path=str(output / f"admin-{width}.png"), full_page=True)
+    page.get_by_role("link", name="Users and sign-in").click()
+    expect(page.get_by_role("heading", name="ShopSleuth users")).to_be_visible()
+    expect(page.locator("#identity-users")).to_contain_text("Test Shopper")
+    expect(page.locator("#identity-users")).to_contain_text("Member")
+    expect(page.locator("#oidc-active")).to_contain_text("fixture")
+    page.get_by_role("textbox", name="Replacement client ID").fill("draft-fixture")
+    page.get_by_label("Replacement client secret").fill("synthetic-ui-secret")
+    page.get_by_role("button", name="Save draft").click()
+    expect(page.locator("#oidc-draft")).to_contain_text("draft-fixture")
+    expect(page.get_by_role("button", name="Activate verified draft")).to_be_disabled()
+    expect(page.get_by_label("Replacement client secret")).to_have_value("")
+    expect(page.locator("#oidc-active")).to_contain_text("fixture")
+    page.get_by_role("button", name="Discard draft").click()
+    expect(page.locator("#oidc-draft")).not_to_contain_text("draft-fixture")
+    assert page.evaluate("document.documentElement.scrollWidth === window.innerWidth")
+    assert not failures, failures
+    with patch.dict(os.environ, {"SHOPSLEUTH_MAX_ACTIVE_JOBS": "29",
+                                "SHOPSLEUTH_LOGIN_BUTTON_TEXT": "Environment sign-in",
+                                "BRAVE_SEARCH_API_KEY": "",
+                                "SHOPSLEUTH_SEARXNG_ALLOWED_URLS": "http://10.10.10.12:8080"}):
+        page.goto(base + "/admin/settings#deployment-title")
+        expect(page.get_by_role("spinbutton", name="Maximum queued and running jobs")).to_have_value("29")
+        expect(page.get_by_role("spinbutton", name="Maximum queued and running jobs")).to_be_disabled()
+        expect(page.locator("#max-active-origin")).to_contain_text("SHOPSLEUTH_MAX_ACTIVE_JOBS")
+        expect(page.get_by_role("spinbutton", name="New jobs per user per hour")).to_be_enabled()
+        page.get_by_role("link", name="Appearance").click()
+        expect(page.get_by_role("textbox", name="Login button text")).to_be_disabled()
+        expect(page.locator("#login-label-source")).to_contain_text("SHOPSLEUTH_LOGIN_BUTTON_TEXT")
+        page.get_by_role("link", name="Search & AI").click()
+        brave = page.locator("details:has(form[data-provider='brave'])")
+        brave.locator("summary").click()
+        expect(brave.get_by_label("Replace credential")).to_be_disabled()
+        expect(brave.get_by_text("Configured by BRAVE_SEARCH_API_KEY", exact=False)).to_be_visible()
+        local = page.locator("details").filter(has_text="Local search")
+        local.locator("summary").click()
+        expect(local.get_by_label("Approved endpoint")).to_be_enabled()
+        expect(local.locator('option[value="http://10.10.10.12:8080"]')).to_have_count(1)
+    assert not failures, failures
+    context.close()
+    print(f"Passed investigation and admin UI at {width} × {height}")
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as temp:
+        database = str(Path(temp) / "preview.db")
+        os.environ["SHOPSLEUTH_BROWSERLESS_CLOUD_TOKEN"] = ""
+        os.environ["SHOPSLEUTH_OLLAMA_LOCAL_ONLY"] = "0"
+        app = create_app({"TESTING": True, "DATABASE": database, "APP_URL": "https://app.example",
+                          "OIDC_ISSUER": "https://auth.example/application/o/shop/",
+                          "OIDC_CLIENT_ID": None, "OIDC_CLIENT_SECRET": None,
+                          "OIDC_RECOVERY_CLIENT_ID": "fixture", "OIDC_RECOVERY_CLIENT_SECRET": "fixture",
+                          "OIDC_ALLOW_WEB_CLIENT": True,
+                          "SECRET_KEY": "s" * 40, "ALLOWED_GROUPS": None, "OIDC_ALLOWED_MEMBER_GROUPS": ("users",),
+                          "OIDC_ADMIN_GROUPS": ("admins",),
+                          "SHOPSLEUTH_SETTINGS_KEY": Fernet.generate_key().decode()})
+        with connection(database) as db:
+            payload = json.dumps({"owner": "fixture-user", "csrf": CSRF,
+                                  "admin_group": "admins", "admin_until": int(time.time()) + 300})
+            db.execute("INSERT INTO sessions VALUES (?, ?, ?)", (SID, payload, int(time.time()) + 300))
+        worker_checkin(database, "b" * 40)
+        observe(database, "fixture-shopper", {"name": "Test Shopper"}, False, "s" * 40)
+        server = make_server("127.0.0.1", 0, app, ssl_context="adhoc")
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        output = Path(os.environ["SHOP_UI_SCREENSHOTS"]) if os.getenv("SHOP_UI_SCREENSHOTS") else None
+        if output:
+            output.mkdir(parents=True, exist_ok=True)
+        try:
+            with sync_playwright() as p:
+                browser = p.chromium.launch(channel="msedge")
+                for viewport in [(390, 844), (1440, 900)]:
+                    exercise(browser, f"https://127.0.0.1:{server.server_port}", *viewport, output)
+        finally:
+            server.shutdown()

@@ -1,0 +1,220 @@
+"""SQLite persistence and the investigation queue."""
+import json
+import secrets
+import sqlite3
+import time
+from datetime import datetime, timezone
+
+from .policy import DEFAULTS
+from contextlib import contextmanager
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS sessions (
+    id TEXT PRIMARY KEY, data TEXT NOT NULL, expires INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS jobs (
+    id TEXT PRIMARY KEY, owner TEXT NOT NULL, url TEXT NOT NULL,
+    status TEXT NOT NULL, created INTEGER NOT NULL,
+    started INTEGER, finished INTEGER, result TEXT
+);
+CREATE INDEX IF NOT EXISTS jobs_owner ON jobs(owner, created);
+CREATE INDEX IF NOT EXISTS jobs_queue ON jobs(status, created);
+CREATE TABLE IF NOT EXISTS evidence_cache (
+    url TEXT PRIMARY KEY, result TEXT NOT NULL, expires INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS runtime_settings (
+    id INTEGER PRIMARY KEY CHECK (id = 1), revision INTEGER NOT NULL, payload BLOB NOT NULL,
+    updated_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS cloud_render_usage (
+    month TEXT PRIMARY KEY, requests INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS fetch_outcomes (
+    day TEXT NOT NULL, tier TEXT NOT NULL, outcome TEXT NOT NULL, total INTEGER NOT NULL,
+    PRIMARY KEY (day,tier,outcome)
+);
+CREATE TABLE IF NOT EXISTS worker_checkins (
+    id INTEGER PRIMARY KEY CHECK (id = 1), checked_at INTEGER NOT NULL, release TEXT
+);
+CREATE TABLE IF NOT EXISTS identity_directory (
+    owner TEXT PRIMARY KEY, reference TEXT NOT NULL, label TEXT NOT NULL, role TEXT NOT NULL, last_seen INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS identity_seen ON identity_directory(last_seen, reference);
+CREATE TABLE IF NOT EXISTS identity_config (
+    id INTEGER PRIMARY KEY CHECK (id = 1), revision INTEGER NOT NULL, payload BLOB NOT NULL
+);
+CREATE TABLE IF NOT EXISTS job_context (
+    job_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, payload BLOB NOT NULL,
+    eligible INTEGER NOT NULL CHECK (eligible IN (0, 1))
+);
+CREATE TABLE IF NOT EXISTS community_preferences (
+    owner TEXT PRIMARY KEY, enabled INTEGER NOT NULL CHECK (enabled IN (0, 1))
+);
+CREATE TABLE IF NOT EXISTS user_profiles (
+    owner TEXT PRIMARY KEY, revision INTEGER NOT NULL, payload BLOB NOT NULL, updated_at REAL NOT NULL
+);
+PRAGMA user_version = 1;
+"""
+
+
+class QueueFull(ValueError):
+    pass
+
+
+@contextmanager
+def connection(path):
+    db = sqlite3.connect(path, timeout=10)
+    db.row_factory = sqlite3.Row
+    try:
+        with db:
+            yield db
+    finally:
+        db.close()
+
+
+def initialise(path):
+    with connection(path) as db:
+        if db.execute("PRAGMA user_version").fetchone()[0] > 1:
+            raise RuntimeError("Database schema is newer than this version")
+        db.execute("PRAGMA journal_mode=WAL")
+        db.executescript(SCHEMA)
+
+
+def reserve_render(path, maximum):
+    """Reserve a Cloud attempt before the network call, including failed attempts."""
+    month = datetime.now(timezone.utc).strftime("%Y-%m")
+    with connection(path) as db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute("SELECT requests FROM cloud_render_usage WHERE month=?", (month,)).fetchone()
+        if row is not None and row["requests"] >= maximum:
+            return False
+        db.execute("INSERT INTO cloud_render_usage VALUES (?, 1) ON CONFLICT(month) "
+                   "DO UPDATE SET requests=requests+1", (month,))
+        return True
+
+
+def worker_checkin(path, release):
+    with connection(path) as db:
+        db.execute("INSERT INTO worker_checkins VALUES (1, ?, ?) ON CONFLICT(id) "
+                   "DO UPDATE SET checked_at=excluded.checked_at, release=excluded.release",
+                   (int(time.time()), release))
+
+
+def deployment_health(path):
+    now = int(time.time())
+    with connection(path) as db:
+        worker = db.execute("SELECT checked_at, release FROM worker_checkins WHERE id=1").fetchone()
+        counts = {"queued": 0, "running": 0}
+        counts.update({row["status"]: row["total"] for row in db.execute(
+            "SELECT status, count(*) AS total FROM jobs WHERE status IN ('queued','running') GROUP BY status"
+        )})
+    if worker is None:
+        status, checked, version = "not_seen", None, None
+    else:
+        checked, version = worker["checked_at"], worker["release"]
+        age = max(0, now - checked)
+        status = "recent" if age <= 30 else ("busy_unconfirmed" if counts["running"] and age <= 300 else "stale")
+    return {"storage": "ready", "queue": counts, "worker": {
+        "status": status, "checked_at": checked, "release": version}}
+
+
+def enqueue(path, owner, url, *, max_active_jobs=DEFAULTS["max_active_jobs"],
+            jobs_per_hour=DEFAULTS["jobs_per_hour"], context=None):
+    now = int(time.time())
+    with connection(path) as db:
+        db.execute("BEGIN IMMEDIATE")
+        duplicate = db.execute(
+            "SELECT jobs.id FROM jobs LEFT JOIN job_context ON job_context.job_id=jobs.id WHERE owner=? AND url=? AND COALESCE(job_context.fingerprint, '')=? AND (status IN ('queued','running') "
+            "OR (status='done' AND finished>? AND COALESCE(started, created) >= "
+            "MAX(COALESCE((SELECT updated_at FROM runtime_settings WHERE id=1), 0), "
+            "COALESCE((SELECT updated_at FROM user_profiles WHERE owner=jobs.owner), 0)))) "
+            "ORDER BY created DESC LIMIT 1",
+            (owner, url, context[0] if context else "", now - 900),
+        ).fetchone()
+        if duplicate:
+            return duplicate["id"]
+        active = db.execute(
+            "SELECT count(*) FROM jobs WHERE status IN ('queued','running')"
+        ).fetchone()[0]
+        recent = db.execute(
+            "SELECT count(*) FROM jobs WHERE owner=? AND created>?", (owner, now - 3600)
+        ).fetchone()[0]
+        if active >= max_active_jobs or recent >= jobs_per_hour:
+            raise QueueFull
+        job_id = secrets.token_urlsafe(18)
+        db.execute(
+            "INSERT INTO jobs (id, owner, url, status, created) VALUES (?, ?, ?, 'queued', ?)",
+            (job_id, owner, url, now),
+        )
+        if context:
+            fingerprint, payload, eligible = context
+            preference = db.execute("SELECT enabled FROM community_preferences WHERE owner=?", (owner,)).fetchone()
+            db.execute("INSERT INTO job_context VALUES (?,?,?,?)",
+                       (job_id, fingerprint, payload, int(eligible and (preference is None or preference["enabled"]))))
+        return job_id
+
+
+def claim(path):
+    now = int(time.time())
+    with connection(path) as db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute(
+            "UPDATE jobs SET status='failed', finished=? WHERE status='running' AND started<?",
+            (now, now - 300),
+        )
+        db.execute("DELETE FROM jobs WHERE created < ?", (now - 7 * 86400,))
+        db.execute("DELETE FROM job_context WHERE NOT EXISTS (SELECT 1 FROM jobs WHERE jobs.id=job_context.job_id)")
+        db.execute("DELETE FROM sessions WHERE expires < ?", (now,))
+        db.execute("DELETE FROM evidence_cache WHERE expires < ?", (now,))
+        job = db.execute(
+            "SELECT id, url, owner FROM jobs WHERE status='queued' ORDER BY created LIMIT 1"
+        ).fetchone()
+        if job:
+            db.execute("UPDATE jobs SET status='running', started=? WHERE id=?", (now, job["id"]))
+        return job
+
+
+def finish(path, job_id, result):
+    with connection(path) as db:
+        db.execute(
+            "UPDATE jobs SET status=?, result=?, finished=? WHERE id=? AND status='running'",
+            ("done" if result else "failed", json.dumps(result) if result else None, int(time.time()), job_id),
+        )
+
+
+def get_job(path, owner, job_id):
+    with connection(path) as db:
+        row = db.execute(
+            "SELECT status, result FROM jobs WHERE owner=? AND id=?", (owner, job_id)
+        ).fetchone()
+    if row:
+        return {"status": row["status"], "report": json.loads(row["result"]) if row["result"] else None}
+
+
+FETCH_TIERS = ("direct", "firecrawl", "browserless", "browserless_cloud", "overall")
+FETCH_OUTCOMES = ("success", "unavailable", "refused", "no_product", "failed", "unsafe")
+
+
+def record_fetch(path, tier, outcome):
+    """Store only a bounded aggregate, never a URL, owner or error string."""
+    if tier not in FETCH_TIERS or outcome not in FETCH_OUTCOMES:
+        return
+    now = datetime.now(timezone.utc)
+    day = now.strftime("%Y-%m-%d")
+    cutoff = datetime.fromtimestamp(now.timestamp() - 7 * 86400, timezone.utc).strftime("%Y-%m-%d")
+    with connection(path) as db:
+        db.execute("DELETE FROM fetch_outcomes WHERE day<=?", (cutoff,))
+        db.execute("INSERT INTO fetch_outcomes VALUES (?,?,?,1) "
+                   "ON CONFLICT(day,tier,outcome) DO UPDATE SET total=total+1", (day,tier,outcome))
+
+
+def fetch_health(path):
+    now = datetime.now(timezone.utc)
+    cutoff = datetime.fromtimestamp(now.timestamp() - 7 * 86400, timezone.utc).strftime("%Y-%m-%d")
+    with connection(path) as db:
+        row = db.execute("SELECT requests FROM cloud_render_usage WHERE month=?", (now.strftime("%Y-%m"),)).fetchone()
+        counts = {f"{r['tier'].replace('_', ' ').capitalize()} · {r['outcome'].replace('_', ' ')}": r["n"]
+                  for r in db.execute("SELECT tier,outcome,sum(total) AS n FROM fetch_outcomes "
+                                      "WHERE day>? GROUP BY tier,outcome ORDER BY tier,outcome", (cutoff,))
+                  if r["tier"] in FETCH_TIERS and r["outcome"] in FETCH_OUTCOMES}
+        return {"counts": counts, "cloud_requests": row["requests"] if row else 0}

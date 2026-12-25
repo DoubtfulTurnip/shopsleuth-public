@@ -1,0 +1,407 @@
+import json
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from cryptography.fernet import Fernet
+
+from shopsleuth import db
+from shopsleuth.web import create_app
+
+ISSUER = "https://auth.example/application/o/shop/"
+FIXTURE_TOKEN = "fixture-token-not-an-external-credential"
+
+
+class AdminSettingsTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.database = str(Path(directory.name) / "test.db")
+        self.key = Fernet.generate_key().decode("ascii")
+        self.config = dict(TESTING=True, DATABASE=self.database, APP_URL="https://shop.example",
+                           OIDC_ISSUER=ISSUER, OIDC_CLIENT_ID="test", OIDC_CLIENT_SECRET="test",
+                           SECRET_KEY="s" * 40, ALLOWED_GROUPS=("users",),
+                           OIDC_ADMIN_GROUPS=("admins",), SHOPSLEUTH_SETTINGS_KEY=self.key)
+        self.app = create_app(self.config)
+        self.client = self.app.test_client()
+
+    def login(self, groups):
+        sid = "s" * 43
+        with db.connection(self.database) as con:
+            con.execute("INSERT OR REPLACE INTO sessions VALUES (?, ?, ?)",
+                        (sid, json.dumps({"state": 1}), int(time.time()) + 100))
+        self.client.set_cookie("__Host-shopsleuth", sid, secure=True)
+        target = "authlib.integrations.flask_client.apps.FlaskOAuth2App.authorize_access_token"
+        with patch(target, return_value={"userinfo": {"iss": ISSUER, "sub": "user-1", "groups": groups}}):
+            response = self.client.get("/oauth/callback")
+        if response.status_code != 302:
+            return response
+        new_sid = response.headers["Set-Cookie"].split("=", 1)[1].split(";", 1)[0]
+        self.sid = new_sid
+        with db.connection(self.database) as con:
+            d = con.execute("SELECT data FROM sessions WHERE id=?", (new_sid,)).fetchone()
+        self.csrf = {"X-CSRF-Token": json.loads(d["data"])["csrf"]}
+        return response
+
+    def read(self):
+        return self.client.get("/api/admin/settings")
+
+    def save(self, revision, providers, csrf=True):
+        return self.client.post("/api/admin/settings", json={"revision": revision, "providers": providers},
+                                headers=self.csrf if csrf else {})
+
+    def test_anonymous_normal_and_admin_only_group_are_denied(self):
+        self.assertEqual(self.read().status_code, 401)
+        self.assertEqual(self.login(["admins"]).status_code, 403)
+        self.assertEqual(self.login(["users"]).status_code, 302)
+        self.assertEqual(self.read().status_code, 403)
+        self.assertEqual(self.save(0, {}).status_code, 403)
+        self.assertNotIn(b"Admin settings", self.client.get("/").data)
+
+    def test_admin_can_edit_but_secret_is_write_only_and_encrypted(self):
+        self.assertEqual(self.login(["users", "admins"]).status_code, 302)
+        self.assertIn(b"Admin settings", self.client.get("/").data)
+        self.assertEqual(self.client.get("/admin/settings").status_code, 200)
+        prior = self.read().json
+        self.assertFalse(prior["providers"]["brave"]["active"])
+        self.assertEqual(self.save(0, {"brave": {"secret": FIXTURE_TOKEN}}, csrf=False).status_code, 403)
+        result = self.save(0, {"brave": {"secret": FIXTURE_TOKEN, "enabled": True}})
+        self.assertEqual(result.status_code, 200)
+        self.assertNotIn(FIXTURE_TOKEN.encode(), result.data)
+        self.assertNotIn(FIXTURE_TOKEN.encode(), self.read().data)
+        self.assertTrue(self.read().json["providers"]["brave"]["configured"])
+        self.assertTrue(self.read().json["providers"]["brave"]["active"])
+        with db.connection(self.database) as con:
+            data, = con.execute("SELECT payload FROM runtime_settings").fetchone()
+        self.assertNotIn(FIXTURE_TOKEN.encode(), data)
+        self.assertIn(FIXTURE_TOKEN, Fernet(self.key.encode()).decrypt(data).decode())
+        self.assertEqual(self.save(0, {"brave": {"enabled": False}}).status_code, 409)
+        self.assertEqual(self.save(1, {"brave": {"enabled": False, "clear_secret": True}}).status_code, 200)
+        self.assertFalse(self.read().json["providers"]["brave"]["configured"])
+
+    def test_unknown_keys_bad_types_and_unbounded_budget_rejected(self):
+        self.login(["users", "admins"])
+        self.assertEqual(self.save(0, {"oidc": {"issuer": "https://invalid.example"}}).status_code, 400)
+        self.assertEqual(self.save(0, {"brave": {"enabled": "true"}}).status_code, 400)
+        self.assertEqual(self.save(0, {"openrouter": {"max_estimated_usd": "0.99"}}).status_code, 400)
+        self.assertEqual(self.save(0, {"openrouter": {"input_usd_per_million": "nan"}}).status_code, 400)
+        self.assertEqual(self.save(0, {"openrouter": {"model": "invalid model"}}).status_code, 400)
+        self.assertEqual(self.save(0, {"openrouter": {"secret": FIXTURE_TOKEN, "enabled": True}}).status_code, 400)
+        self.assertEqual(self.read().json["revision"], 0)
+
+    def test_fetch_health_admin_aggregate(self):
+        self.login(["users", "admins"])
+        db.record_fetch(self.database, "firecrawl", "success")
+        db.record_fetch(self.database, "firecrawl", "success")
+        db.record_fetch(self.database, "overall", "failed")
+        db.record_fetch(self.database, "private-url", "success")
+        db.reserve_render(self.database, 20)
+        response = self.client.get("/api/admin/fetch-health")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(2, response.json["counts"].values())
+        self.assertEqual(response.json["cloud_requests"], 1)
+        self.assertNotIn("private-url", response.get_data(as_text=True))
+        self.client.delete_cookie("__Host-shopsleuth")
+        self.assertIn(self.client.get("/api/admin/fetch-health").status_code, (401, 403))
+
+    def test_renderer_url_requires_approved_origin(self):
+        self.login(["users", "admins"])
+        with patch.dict("os.environ", {"SHOPSLEUTH_ISOLATED_RENDERERS": "1",
+                                       "SHOPSLEUTH_FIRECRAWL_ALLOWED_URLS": "http://10.9.8.7:3000"}, clear=True):
+            self.assertEqual(self.save(0, {"firecrawl":{"endpoint":"http://10.9.8.7:3000/"}}).status_code, 200)
+            self.assertEqual(self.read().json["providers"]["firecrawl"]["endpoint"], "http://10.9.8.7:3000")
+            with patch("shopsleuth.renderers.probe", return_value=True) as probe:
+                csrf = self.client.get("/admin/settings").get_data(as_text=True).split('name="csrf-token" content="')[1].split('"')[0]
+                self.assertEqual(self.client.post("/api/admin/renderer-probe",json={"provider":"firecrawl"}).status_code, 403)
+                resp = self.client.post("/api/admin/renderer-probe",json={"provider":"firecrawl"}, headers={"X-CSRF-Token":csrf})
+                self.assertEqual(resp.status_code, 200)
+                probe.assert_called_once_with("firecrawl", "http://10.9.8.7:3000")
+            self.assertEqual(self.save(1, {"firecrawl":{"endpoint":"http://10.9.8.8:3000"}}).status_code, 400)
+            with patch.dict("os.environ", {"SHOPSLEUTH_FIRECRAWL_URL": ""}):
+                self.assertEqual(self.save(1, {"firecrawl":{"endpoint":"http://10.9.8.7:3000"}}).status_code, 400)
+
+    def test_renderer_draft_is_editable_but_cannot_connect(self):
+        self.login(["users", "admins"])
+        with patch.dict("os.environ", {}, clear=True):
+            self.assertEqual(self.save(0, {"firecrawl":{"endpoint":"http://10.9.8.7:3000"}}).status_code, 200)
+            data = self.read().json["providers"]["firecrawl"]
+            self.assertEqual(data["endpoint_draft"], "http://10.9.8.7:3000")
+            self.assertEqual(data["endpoint"], "")
+            self.assertFalse(data["active"])
+            self.assertEqual(self.save(1, {"firecrawl":{"enabled":True}}).status_code, 400)
+            with patch("shopsleuth.renderers.probe") as probe:
+                csrf = self.client.get("/admin/settings").get_data(as_text=True).split('name="csrf-token" content="')[1].split('"')[0]
+                self.client.post("/api/admin/renderer-probe", json={"provider":"firecrawl"},headers={"X-CSRF-Token":csrf})
+                probe.assert_not_called()
+
+    def test_ordinary_group_cannot_be_bootstrapped_as_admin(self):
+        with self.assertRaises(RuntimeError):
+            create_app(self.config | {"OIDC_ADMIN_GROUPS": ("users",)})
+
+    def test_admin_elevation_expires_and_missing_key_fails_closed(self):
+        self.login(["users", "admins"])
+        with db.connection(self.database) as con:
+            data = json.loads(con.execute("SELECT data FROM sessions WHERE id=?", (self.sid,)).fetchone()["data"])
+            data["admin_until"] = 1
+            con.execute("UPDATE sessions SET data=? WHERE id=?", (json.dumps(data), self.sid))
+        self.assertEqual(self.read().status_code, 403)
+        self.app = create_app(self.config | {"SHOPSLEUTH_SETTINGS_KEY": ""})
+        self.client = self.app.test_client()
+        self.login(["users", "admins"])
+        self.assertFalse(self.read().json["editable"])
+        self.assertEqual(self.save(0, {"brave": {"secret": FIXTURE_TOKEN}}).status_code, 503)
+
+    def test_worker_reloads_saved_settings_and_never_uses_inactive_secrets(self):
+        from shopsleuth.settings import worker_settings
+        self.login(["users", "admins"])
+        with patch.dict("os.environ", {"BRAVE_SEARCH_API_KEY": FIXTURE_TOKEN}, clear=False):
+            self.assertEqual(worker_settings(self.database, self.key), (0, {}))
+            self.assertEqual(self.save(0, {"brave": {"enabled": True}}).status_code, 200)
+            self.assertEqual(worker_settings(self.database, self.key), (1, {"BRAVE_SEARCH_API_KEY": FIXTURE_TOKEN}))
+            self.assertEqual(self.save(1, {"brave": {"enabled": False, "clear_secret": True}}).status_code, 400)
+            self.assertEqual(self.save(1, {"brave": {"enabled": False}}).status_code, 200)
+            self.assertEqual(worker_settings(self.database, self.key), (2, {}))
+        self.assertEqual(self.save(2, {"brave": {"enabled": True}}).status_code, 400)
+        revision, active = worker_settings(self.database, Fernet.generate_key().decode())
+        self.assertIsNone(revision)
+        self.assertEqual(active, {})
+
+
+
+    def test_actual_worker_passes_fresh_snapshot_and_does_not_reuse_old_report(self):
+        from shopsleuth import worker
+        self.login(["users", "admins"])
+        url = "https://shop.example/product"
+        report = {"evidence": [{"source": "fixture"}]}
+        with patch.object(worker.Config, "DATABASE", self.database), \
+             patch.object(worker.Config, "SHOPSLEUTH_SETTINGS_KEY", self.key), \
+             patch.object(worker, "investigate", return_value=report) as investigate:
+            first = db.enqueue(self.database, "requester-one", url)
+            with patch.object(worker, "claim", side_effect=[db.claim(self.database), StopIteration]):
+                with self.assertRaises(StopIteration):
+                    worker.run()
+            self.assertEqual(investigate.call_args.kwargs["settings"], {})
+            self.assertEqual(db.get_job(self.database, "requester-one", first)["status"], "done")
+            self.assertEqual(self.save(0, {"brave": {"enabled": True, "secret": FIXTURE_TOKEN}}).status_code, 200)
+            second = db.enqueue(self.database, "requester-two", url)
+            with patch.object(worker, "claim", side_effect=[db.claim(self.database), StopIteration]):
+                with self.assertRaises(StopIteration):
+                    worker.run()
+            self.assertEqual(investigate.call_count, 2)
+            self.assertEqual(investigate.call_args.kwargs["settings"], {"BRAVE_SEARCH_API_KEY": FIXTURE_TOKEN})
+            self.assertEqual(db.get_job(self.database, "requester-two", second)["status"], "done")
+
+    def test_explicit_empty_snapshot_prevents_optional_network_calls(self):
+        from shopsleuth import sources
+        with patch.dict("os.environ", {name: FIXTURE_TOKEN for name in (
+            "BRAVE_SEARCH_API_KEY", "WEB_RISK_API_KEY", "OPENROUTER_API_KEY",
+        )}), patch.object(sources, "provider_json") as network:
+            self.assertEqual(sources.threat("https://shop.example/", settings={}), [])
+            self.assertEqual(sources.search_links("products", (), settings={}), [])
+            self.assertIsNone(sources.synthesis([{"id": "E1", "facts": ["fixture"]}], settings={}))
+            network.assert_not_called()
+
+
+    def test_local_search_toggle_uses_only_fixed_bootstrap_endpoint_and_precedes_brave(self):
+        from shopsleuth.settings import worker_settings
+        self.login(["users", "admins"])
+        fixed = "http://192.168.1.20:8080"
+        with patch.dict("os.environ", {
+            "SHOPSLEUTH_SEARXNG_URL": fixed,
+        }, clear=True):
+            result = self.read()
+            self.assertEqual(result.json["providers"]["searxng"]["endpoint"], fixed)
+            self.assertEqual(result.json["providers"]["searxng"]["field_sources"]["endpoint"], "env")
+            self.assertTrue(result.json["providers"]["searxng"]["configured"])
+            self.assertFalse(result.json["providers"]["searxng"]["active"])
+            self.assertEqual(self.save(0, {"searxng": {"url": "https://invalid.example"}}).status_code, 400)
+            self.assertEqual(self.save(0, {
+                "brave": {"secret": FIXTURE_TOKEN, "enabled": True}, "searxng": {"enabled": True},
+            }).status_code, 200)
+            self.assertTrue(self.read().json["providers"]["searxng"]["active"])
+            self.assertFalse(self.read().json["providers"]["brave"]["active"])
+            self.assertEqual(worker_settings(self.database, self.key), (1, {
+                "SHOPSLEUTH_SEARXNG_URL": fixed, "SHOPSLEUTH_SEARXNG_ENABLED": "1",
+            }))
+            self.assertEqual(self.save(1, {"searxng": {"enabled": False}}).status_code, 200)
+            self.assertEqual(worker_settings(self.database, self.key), (2, {
+                "BRAVE_SEARCH_API_KEY": FIXTURE_TOKEN,
+            }))
+
+    def test_local_search_bootstrap_is_explicit_and_does_not_accept_credentials(self):
+        from shopsleuth.settings import worker_settings
+        self.login(["users", "admins"])
+        with patch.dict("os.environ", {
+            "SHOPSLEUTH_SEARXNG_URL": "http://192.168.1.20:8080", "SHOPSLEUTH_SEARXNG_ENABLED": "1",
+        }, clear=False):
+            self.assertTrue(self.read().json["providers"]["searxng"]["active"])
+            self.assertEqual(worker_settings(self.database, self.key)[1]["SHOPSLEUTH_SEARXNG_ENABLED"], "1")
+        with patch.dict("os.environ", {
+            "SHOPSLEUTH_SEARXNG_URL": "http://name:unexpected@search.example", "SHOPSLEUTH_SEARXNG_ENABLED": "1",
+        }, clear=False):
+            self.assertFalse(self.read().json["providers"]["searxng"]["configured"])
+            self.assertEqual(worker_settings(self.database, self.key), (0, {}))
+            self.assertEqual(self.save(0, {"searxng": {"enabled": True}}).status_code, 400)
+
+
+    def test_renderer_settings_expose_provenance_not_secrets(self):
+        from shopsleuth.settings import worker_settings
+        self.login(["users", "admins"])
+        route = self.client.get("/admin/settings")
+        self.assertIn(b"Retailer fetch tools", route.data)
+        env = {"SHOPSLEUTH_BROWSERLESS_CLOUD_TOKEN": FIXTURE_TOKEN,
+               "SHOPSLEUTH_BROWSERLESS_CLOUD_MONTHLY_LIMIT": "31",
+               "SHOPSLEUTH_BROWSERLESS_CLOUD_URL": "https://production-lon.browserless.io",
+               "OPENROUTER_MODEL": "example/sample"}
+        with patch.dict("os.environ", env, clear=True):
+            result = self.read()
+            provider = result.json["providers"]["browserless_cloud"]
+            self.assertFalse(provider["enabled"])
+            self.assertTrue(provider["credential_configured"])
+            self.assertNotIn(FIXTURE_TOKEN.encode(), result.data)
+            self.assertEqual(provider["field_sources"]["secret"], "env")
+            self.assertEqual(provider["field_sources"]["endpoint"], "env")
+            self.assertEqual(provider["monthly_limit"], 31)
+            self.assertEqual(result.json["providers"]["openrouter"]["field_sources"]["model"], "env")
+            self.assertEqual(self.save(0, {"browserless_cloud": {"endpoint": "https://unapproved.example"}}).status_code, 400)
+            self.assertEqual(self.save(0, {"browserless_cloud": {"monthly_limit": 0}}).status_code, 400)
+            self.assertEqual(self.save(0, {"firecrawl": {"enabled": True}}).status_code, 400)
+            self.assertEqual(self.save(0, {"browserless_cloud": {"priority": 10, "monthly_limit": 20,
+                              "enabled": True}}, csrf=False).status_code, 403)
+            self.assertEqual(self.save(0, {"browserless_cloud": {"monthly_limit": 20}}).status_code, 400)
+            result = self.save(0, {"browserless_cloud": {"priority": 10, "enabled": True}})
+            self.assertEqual(result.status_code, 200)
+            provider = result.json["providers"]["browserless_cloud"]
+            self.assertEqual(provider["monthly_limit"], 31)
+            self.assertEqual(provider["field_sources"]["monthly_limit"], "env")
+            self.assertEqual(worker_settings(self.database, self.key)[1]["fetch_tools"]["browserless_cloud"],
+                             {"endpoint": env["SHOPSLEUTH_BROWSERLESS_CLOUD_URL"], "secret": FIXTURE_TOKEN, "monthly_limit": 31})
+            self.assertEqual(self.save(1, {"browserless_cloud": {"clear_secret": True}}).status_code, 400)
+            self.assertEqual(self.save(1, {"browserless_cloud": {"enabled": False}}).status_code, 200)
+            self.assertEqual(worker_settings(self.database, self.key), (2, {}))
+
+    def test_fixed_isolated_renderer_endpoint_and_priority(self):
+        from shopsleuth.settings import worker_settings
+        self.login(["users", "admins"])
+        fixed = "http://10.0.0.23:3002"
+        with patch.dict("os.environ", {"SHOPSLEUTH_FIRECRAWL_URL": fixed,
+                                       "SHOPSLEUTH_BROWSERLESS_CLOUD_TOKEN": FIXTURE_TOKEN}, clear=True):
+            self.assertEqual(self.save(0, {"firecrawl": {"enabled": True}}).status_code, 400)
+            with patch.dict("os.environ", {"SHOPSLEUTH_ISOLATED_RENDERERS":"1"}):
+                result = self.save(0, {"firecrawl": {"enabled": True, "priority": 40},
+                                      "browserless_cloud": {"enabled": True}})
+                self.assertEqual(result.status_code, 200)
+                provider = result.json["providers"]["firecrawl"]
+                self.assertEqual(provider["endpoint"], fixed)
+                self.assertEqual(provider["field_sources"]["endpoint"], "env")
+                self.assertEqual(self.save(1, {"firecrawl": {"endpoint": fixed}}).status_code, 400)
+                active = worker_settings(self.database, self.key)[1]["fetch_tools"]
+                self.assertEqual(list(active), ["browserless_cloud", "firecrawl"])
+                self.assertEqual(active["firecrawl"]["endpoint"], fixed)
+
+    def test_login_label_is_text_only_and_auth_destination_stays_fixed(self):
+        import html
+        from bs4 import BeautifulSoup
+        visitor = self.app.test_client()
+        public = lambda: BeautifulSoup(visitor.get("/").data.decode(), "html.parser")
+        sign_in = lambda page: page.find("a", href="/login")
+        self.assertEqual(sign_in(public()).get_text(strip=True), "Sign in with Authentik")
+        self.login(["users", "admins"])
+        label = "Continue <b> & verify"
+        self.assertEqual(self.write_app(0, {"login_button_text": label}, csrf=False).status_code, 403)
+        for invalid in ("", "a" * 49, "bad\ncontrol", 12):
+            self.assertEqual(self.write_app(0, {"login_button_text": invalid}).status_code, 400)
+        self.assertEqual(self.write_app(0, {"login_button_text": label}).status_code, 200)
+        page = public()
+        link = sign_in(page)
+        self.assertEqual(link.get_text(strip=True), label)
+        self.assertFalse(link.find("b"))
+        self.assertIn(html.escape(label), str(link))
+        self.assertEqual(self.read().json["app"]["login_button_text"], {"value": label, "source": "admin"})
+        self.assertEqual(self.write_app(1, {"login_button_text": None}).status_code, 200)
+        self.assertEqual(sign_in(public()).get_text(strip=True), "Sign in with Authentik")
+
+    def write_app(self, revision, app, csrf=True):
+        return self.client.post("/api/admin/settings", json={"revision": revision, "app": app},
+                                headers=self.csrf if csrf else {})
+
+    def test_runtime_policy_provenance_bounded_edit_and_reset(self):
+        self.login(["users", "admins"])
+        with patch.dict("os.environ", {"SHOPSLEUTH_RETAILER_READ_SECONDS": "5",
+                                       "SHOPSLEUTH_MAX_ACTIVE_JOBS": "999"}):
+            app = self.read().json["app"]
+            self.assertEqual(app["retailer_read_seconds"]["value"], 5)
+            self.assertEqual(app["retailer_read_seconds"]["env"], "SHOPSLEUTH_RETAILER_READ_SECONDS")
+            self.assertEqual(app["max_active_jobs"]["value"], 25)
+            self.assertTrue(app["max_active_jobs"]["invalid"])
+            self.assertEqual(self.write_app(0, {"retailer_read_seconds": 6}, csrf=False).status_code, 403)
+            for invalid in ({"retailer_read_seconds": True}, {"retailer_read_seconds": 0},
+                            {"max_active_jobs": 51}, {"jobs_per_hour": 99}, {"database": "/tmp/other"}):
+                self.assertEqual(self.write_app(0, invalid).status_code, 400)
+            self.assertEqual(self.write_app(0, {"retailer_read_seconds": 6}).status_code, 400)
+        self.assertEqual(self.write_app(0, {"retailer_read_seconds": 6}).status_code, 200)
+        self.assertEqual(self.read().json["app"]["retailer_read_seconds"], {"value": 6, "source": "admin"})
+        self.assertEqual(self.write_app(0, {"retailer_read_seconds": None}).status_code, 409)
+        self.assertEqual(self.write_app(1, {"retailer_read_seconds": None}).status_code, 200)
+
+    def test_saved_queue_limit_is_enforced_by_live_job_route(self):
+        self.login(["users", "admins"])
+        first = "https://merchant.example/product/one"
+        second = "https://merchant.example/product/two"
+        self.assertEqual(self.write_app(0, {"max_active_jobs": 1, "jobs_per_hour": 1}).status_code, 200)
+        submit = lambda url: self.client.post("/api/jobs", json={"url": url}, headers=self.csrf)
+        self.assertEqual(submit(first).status_code, 202)
+        self.assertEqual(submit(second).status_code, 429)
+        job = db.claim(self.database)
+        db.finish(self.database, job["id"], {"evidence": []})
+        self.assertEqual(submit(second).status_code, 429)
+        self.assertEqual(self.write_app(1, {"jobs_per_hour": 2}).status_code, 200)
+        self.assertEqual(submit(second).status_code, 202)
+
+    def test_admin_health_is_private_and_reports_a_real_checkin(self):
+        route = "/api/admin/health"
+        self.assertEqual(self.client.get(route).status_code, 401)
+        self.login(["users"])
+        self.assertEqual(self.client.get(route).status_code, 403)
+        self.login(["users", "admins"])
+        db.enqueue(self.database, "health-fixture-owner", "https://merchant.example/product")
+        self.assertEqual(self.client.get(route).json["worker"]["status"], "not_seen")
+        db.worker_checkin(self.database, "f" * 40)
+        with patch.dict("os.environ", {"SHOPSLEUTH_RELEASE": "a" * 40}):
+            response = self.client.get(route)
+            self.assertEqual(response.json["web_release"], "a" * 40)
+            self.assertEqual(response.json["worker"]["release"], "f" * 40)
+            self.assertEqual(response.json["worker"]["status"], "recent")
+            self.assertEqual(response.json["queue"], {"queued": 1, "running": 0})
+            self.assertNotIn(b"health-fixture-owner", response.data)
+            self.assertNotIn(b"merchant.example", response.data)
+            self.assertNotIn(self.database.encode(), response.data)
+        with db.connection(self.database) as connection:
+            connection.execute("UPDATE worker_checkins SET checked_at=checked_at-400")
+        self.assertEqual(self.client.get(route).json["worker"]["status"], "stale")
+
+    def test_worker_snapshot_propagates_non_default_timeout(self):
+        from shopsleuth.settings import worker_settings
+        self.login(["users", "admins"])
+        self.assertEqual(self.write_app(0, {"retailer_read_seconds": 8}).status_code, 200)
+        self.assertEqual(worker_settings(self.database, self.key)[1]["retailer_read_seconds"], 8)
+
+    def test_settings_save_allows_same_owner_recheck_without_removing_history(self):
+        self.login(["users", "admins"])
+        url = "https://shop.example/recheck"
+        owner = "unchanged-signed-in-owner"
+        first = db.enqueue(self.database, owner, url)
+        db.claim(self.database)
+        db.finish(self.database, first, {"evidence": []})
+        self.assertEqual(db.enqueue(self.database, owner, url), first)
+        self.assertEqual(self.save(0, {"brave": {"enabled": True, "secret": FIXTURE_TOKEN}}).status_code, 200)
+        second = db.enqueue(self.database, owner, url)
+        self.assertNotEqual(second, first)
+        self.assertEqual(db.enqueue(self.database, owner, url), second)
+        self.assertEqual(db.get_job(self.database, owner, first)["status"], "done")
+
+
+if __name__ == "__main__":
+    unittest.main()

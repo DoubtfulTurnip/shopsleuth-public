@@ -1,0 +1,41 @@
+name: Code scan
+on:
+  workflow_dispatch:
+  pull_request:
+  schedule:
+    - cron: '31 18 * * 0'
+permissions:
+  contents: read
+concurrency:
+  group: code-scan-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  semgrep:
+    name: Semgrep (advisory)
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Run a read-only advisory scan
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/sg"
+          "$RUNNER_TEMP/sg/bin/pip" install --quiet --no-input --disable-pip-version-check semgrep==1.187.0
+          args=(scan --config p/default --json --metrics=off --quiet --output "$RUNNER_TEMP/semgrep-result.json")
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            base=$(git rev-parse HEAD^1)
+            args+=(--baseline-commit "$base")
+          fi
+          "$RUNNER_TEMP/sg/bin/semgrep" "${args[@]}"
+          python3 - "$RUNNER_TEMP/semgrep-result.json" <<'PY'
+          import json,os,sys
+          with open(sys.argv[1],encoding='utf-8') as f:
+              result=json.load(f)
+          assert isinstance(result.get('results'),list)
+          with open(os.environ["GITHUB_STEP_SUMMARY"],"a",encoding="utf-8") as out:
+              out.write("### Semgrep advisory\n\n")
+              out.write(f"{len(result['results'])} findings; {len(result.get('errors',[]))} non-fatal scanner errors. A pattern match is not proof of exploitability.\n")
+          PY
