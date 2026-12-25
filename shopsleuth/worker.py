@@ -65,6 +65,7 @@ def run():
                 cached = db.execute(
                     "SELECT result FROM evidence_cache WHERE url=? AND expires>?", (cache_key, now)
                 ).fetchone() if cacheable else None
+            community_eligible = False
             if cached:
                 report = json.loads(cached["result"])
             else:
@@ -74,6 +75,11 @@ def run():
                     except sqlite3.Error:
                         logging.warning("Fetch diagnostics unavailable")
                 options = {"settings": settings, "record_fetch": tally}
+                if job["community_candidate"]:
+                    def classify(value):
+                        nonlocal community_eligible
+                        community_eligible = value is True
+                    options["classify"] = classify
                 if settings.get("fetch_tools"):
                     options["reserve"] = lambda limit: reserve_render(path, limit)
                 report = redact_credentials(investigate(url, Config.BLOCKED_SUFFIXES, **options), settings)
@@ -83,7 +89,13 @@ def run():
                         "INSERT OR REPLACE INTO evidence_cache VALUES (?, ?, ?)",
                         (cache_key, json.dumps(report), now + 900),
                     )
-            finish(path, job["id"], report)
+            # Require actual retailer evidence in the finished report as well
+            # as the in-memory classification; no search-only or cached result.
+            community_eligible = community_eligible and any(
+                item.get("source") == "Retailer website" and item.get("url") == url
+                for item in report["evidence"] if isinstance(item, dict)
+            )
+            finish(path, job["id"], report, community_eligible=community_eligible)
             if not report["evidence"]:
                 notifications.enqueue(path, "no_evidence")
         except Exception:

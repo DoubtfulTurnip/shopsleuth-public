@@ -42,7 +42,7 @@
           </div>
           <p class="field-help" id="url-help">Paste a public link. Leave out private account or checkout links.</p>
           <details class="check-context">
-            <summary><span class="context-summary-title">Optional details</span><span class="context-summary-hint">Source, privacy and notes</span></summary>
+            <summary><span class="context-summary-title">Optional details</span><span class="context-summary-hint">Source and notes</span></summary>
             <div class="context-fields">
               <fieldset id="source" aria-describedby="source-help">
                 <legend>Where did you see it?</legend>
@@ -53,29 +53,11 @@
                   {% endfor %}
                 </div>
               </fieldset>
-              <fieldset id="category" aria-describedby="category-help">
-                <legend>Is the item sensitive?</legend>
-                <p class="field-help" id="category-help">You can leave this unspecified. It will stay out of community statistics.</p>
-                <div class="category-choices">
-                  <label class="context-choice">
-                    <input type="radio" name="category" value="" checked>
-                    <span><strong>Not specified</strong><small>Excluded from statistics</small></span>
-                  </label>
-                  <label class="context-choice">
-                    <input type="radio" name="category" value="ordinary">
-                    <span><strong>Ordinary shopping</strong><small>Non-sensitive; may count based on your profile preference</small></span>
-                  </label>
-                  <label class="context-choice">
-                    <input type="radio" name="category" value="sensitive">
-                    <span><strong>Private or sensitive</strong><small>Including adult items; excluded from statistics</small></span>
-                  </label>
-                </div>
-              </fieldset>
               <div>
                 <label for="notes">Your notes (optional)</label>
                 <textarea id="notes" rows="3" maxlength="600" placeholder="What caught your eye? Anything you want to remember?"></textarea>
               </div>
-              <p class="field-help context-privacy-note">These details stay with your own check, not the search providers. Checks with notes, sensitive or unclassified items are excluded from community statistics.</p>
+              <p class="field-help context-privacy-note">These details stay with your own check, not the search providers. Only clearly ordinary products identified from public retailer evidence can contribute to community statistics. Checks with notes, private or uncertain items are excluded automatically.</p>
             </div>
           </details>
         </form>
@@ -105,7 +87,7 @@
       {% else %}
       <p class="stats-empty">Not enough eligible activity to show statistics privately yet.</p>
       {% endif %}
-      <p class="field-help">No product, source, link, notes or individual activity is displayed. Change participation in your profile.</p>
+      <p class="field-help">Sensitive, uncertain and unclassified checks are excluded automatically. No product, source, link, notes or individual activity is displayed. Change participation in your profile.</p>
     </section>
     {% endif %}
     <section id="report" class="shell report investigation-report" aria-labelledby="headline" hidden></section>

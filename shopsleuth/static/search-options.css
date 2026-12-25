@@ -14,7 +14,7 @@
 .context-fields fieldset { min-inline-size: 0; border: 0; padding: 0; margin: 0; }
 .context-fields legend { font-size: .95rem; font-weight: 720; padding: 0; }
 .context-fields .field-help { margin-top: .2rem; }
-.source-choices, .category-choices { display: grid; gap: .5rem; margin-top: .65rem; }
+.source-choices { display: grid; gap: .5rem; margin-top: .65rem; }
 .source-choices { grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr)); }
 .check-context .context-choice {
   display: flex;
@@ -50,9 +50,6 @@
 }
 .context-choice:has(input:focus-visible) { outline: 3px solid var(--focus); outline-offset: 3px; }
 .context-choice:has(input:disabled) { opacity: .7; cursor: wait; }
-.category-choices .context-choice { align-items: flex-start; padding: .7rem .75rem; }
-.category-choices strong, .category-choices small { display: block; }
-.category-choices small { margin-top: .2rem; font-size: .8rem; font-weight: 500; color: var(--muted); }
 .context-fields textarea::placeholder { color: var(--muted); opacity: 1; }
 .context-privacy-note {
   border-top: 1px solid var(--line);
@@ -60,7 +57,6 @@
 }
 @media (min-width: 42rem) {
   .context-summary-hint { display: inline; margin-inline-start: .6rem; }
-  .category-choices { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @media (forced-colors: active) {
   .context-choice:has(input:checked) { border: 2px solid Highlight; box-shadow: none; }
