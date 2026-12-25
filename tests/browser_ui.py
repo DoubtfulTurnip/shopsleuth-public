@@ -215,6 +215,12 @@ def exercise(browser, base, width, height, output):
     expect(firecrawl.locator(".provider-save-status")).to_have_text("Settings saved.")
     data = page.request.get(base + "/api/admin/settings").json()
     assert data["providers"]["firecrawl"]["endpoint_draft"] == endpoint
+    browserless = page.locator("details:has(form[data-provider='browserless'])")
+    other_endpoint = "http://10.10.10.31:" + ("3000" if width < 700 else "3002")
+    browserless.get_by_label("Service URL").fill(other_endpoint)
+    page.get_by_role("button", name="Save fetch tier settings").click()
+    expect(page.locator("#all-fetch-status")).to_have_text("Fetch tier settings saved.")
+    assert page.request.get(base + "/api/admin/settings").json()["providers"]["browserless"]["endpoint_draft"] == other_endpoint
     firecrawl.get_by_label("Service URL").fill("https://example.invalid")
     firecrawl.get_by_role("button", name="Save Firecrawl").click()
     expect(firecrawl.locator(".provider-save-status")).to_contain_text("Your unsaved inputs remain here.")

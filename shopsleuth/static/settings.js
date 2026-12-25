@@ -155,6 +155,11 @@ function show(settings) {
       lockField(item, provider.locked[field], settings.editable, null, endpointHint);
     }
     lockAppButtons(form, settings.editable && Array.from(form.elements).some(item => item.name && !item.disabled));
+    const probe = form.querySelector("[data-probe]");
+    if (probe) {
+      probe.dataset.locked = settings.editable ? "0" : "1";
+      probe.disabled = !settings.editable;
+    }
     const saveURL = form.querySelector("[data-save-url]");
     if (saveURL) {
       saveURL.dataset.locked = !settings.editable || Boolean(provider.locked.endpoint) ? "1" : "0";
@@ -169,6 +174,8 @@ function show(settings) {
       remove.disabled = remove.dataset.locked === "1";
     }
   }
+  document.querySelector("#save-all-fetch-settings").disabled = !settings.editable || !fetchForms().some(form =>
+    Array.from(form.elements).some(control => control.name && !control.disabled));
   showTiers(settings);
   if (!settings.editable) {
     statusText.textContent = "Encrypted settings are unavailable. Check the deployment key; no provider is active.";
@@ -190,19 +197,26 @@ settingsRequest().then(settings => {
   show(settings);
 }).catch(error => { statusText.textContent = error.message; });
 
+function collectProviderChanges(form) {
+  const changes = {};
+  const enabled = form.elements.enabled;
+  if (!enabled.disabled && String(enabled.checked) !== enabled.dataset.initial) changes.enabled = enabled.checked;
+  if (form.elements.secret?.value && !form.elements.secret.disabled) changes.secret = form.elements.secret.value;
+  for (const field of editableFields) {
+    const input = form.elements[field];
+    if (!input || input.disabled || input.value === input.dataset.initial) continue;
+    changes[field] = numberFields.has(field) ? Number(input.value) : input.value.trim();
+  }
+  return changes;
+}
+function fetchForms() {
+  return forms.filter(form => ["firecrawl", "browserless", "browserless_cloud"].includes(form.dataset.provider));
+}
 for (const form of forms) {
   form.addEventListener("submit", async event => {
     event.preventDefault();
-    const changes = {};
     const enabled = form.elements.enabled;
-    if (!enabled.disabled && String(enabled.checked) !== enabled.dataset.initial) changes.enabled = enabled.checked;
-    if (form.elements.secret?.value && !form.elements.secret.disabled) changes.secret = form.elements.secret.value;
-
-    for (const field of editableFields) {
-      const input = form.elements[field];
-      if (!input || input.disabled || input.value === input.dataset.initial) continue;
-      changes[field] = numberFields.has(field) ? Number(input.value) : input.value.trim();
-    }
+    const changes = collectProviderChanges(form);
     if (!Object.keys(changes).length) {
       statusText.textContent = "No settings changed.";
       form.querySelector(".provider-save-status").textContent = "No settings changed.";
@@ -247,6 +261,42 @@ for (const form of forms) {
   }
 }
 let providerSaving = false;
+document.querySelector("#save-all-fetch-settings").addEventListener("click", async event => {
+  if (providerSaving || revision === null) return;
+  const button = event.currentTarget;
+  const status = document.querySelector("#all-fetch-status");
+  const selected = fetchForms();
+  if (!selected.every(form => form.reportValidity())) { status.textContent = "Check the highlighted field."; return; }
+  const updates = Object.fromEntries(selected.map(form => [form.dataset.provider, collectProviderChanges(form)])
+    .filter(([, changes]) => Object.keys(changes).length));
+  if (!Object.keys(updates).length) { status.textContent = "No settings changed."; return; }
+  const destructive = selected.some(form => {
+    const fields = updates[form.dataset.provider];
+    return fields && (fields.enabled === false || fields.endpoint === "" ||
+      (fields.secret && form.elements.secret?.dataset.configured === "true"));
+  });
+  if (destructive && !await confirmAction("Confirm fetch tier changes?", "This will disable a provider, remove a URL or replace a saved credential. Confirm to save all changes.", "Save changes")) return;
+  providerSaving = true;
+  button.disabled = true;
+  for (const form of selected) for (const control of form.elements) control.disabled = true;
+  status.textContent = "Saving fetch tier settings.";
+  try {
+    const settings = await settingsRequest({
+      method:"POST", headers:{"Content-Type":"application/json","X-CSRF-Token":csrfToken,
+        ...(destructive ? {"X-Confirm-Destructive":"yes"} : {})},
+      body:JSON.stringify({revision,providers:updates})
+    });
+    show(settings);
+    status.textContent = "Fetch tier settings saved.";
+  } catch (error) {
+    status.textContent = error.message + " No changes were saved. Check each provider; use Save URL only for a draft.";
+    for (const form of selected) if (form.elements.secret) form.elements.secret.value = "";
+  } finally {
+    for (const form of selected) restoreForm(form);
+    button.disabled = false;
+    providerSaving = false;
+  }
+});
 async function saveProvider(form, changes, confirmed = false) {
   if (providerSaving) return;
   providerSaving = true;
@@ -439,7 +489,7 @@ for (const button of document.querySelectorAll("[data-probe]")) {
   button.addEventListener("click", async () => {
     const status = document.querySelector('[data-probe-status="' + button.dataset.probe + '"]');
     button.disabled = true;
-    status.textContent = "Checking saved endpoint.";
+    status.textContent = "Checking approved endpoint.";
     try {
       const response = await fetch("/api/admin/renderer-probe", {
         method:"POST", headers:{"Content-Type":"application/json","X-CSRF-Token":csrfToken},
