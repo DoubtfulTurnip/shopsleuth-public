@@ -91,6 +91,8 @@ def initialise(path):
 
 def reserve_render(path, maximum):
     """Reserve a Cloud attempt before the network call, including failed attempts."""
+    if type(maximum) is not int or maximum <= 0:
+        return False
     month = datetime.now(timezone.utc).strftime("%Y-%m")
     with connection(path) as db:
         db.execute("BEGIN IMMEDIATE")

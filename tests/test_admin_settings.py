@@ -188,6 +188,17 @@ class AdminSettingsTests(unittest.TestCase):
             self.assertEqual(self.client.post(route, json={"confirmed": True}, headers=self.csrf).status_code, 429)
             probe.assert_called_once()
 
+    def test_cloud_test_respects_deployment_disabled_cap_even_without_usage(self):
+        self.login(["users", "admins"])
+        with patch.dict("os.environ", {"SHOPSLEUTH_BROWSERLESS_CLOUD_TOKEN": FIXTURE_TOKEN}, clear=True):
+            for value in ("0", "", "invalid"):
+                with patch.dict("os.environ", {"SHOPSLEUTH_BROWSERLESS_CLOUD_MONTHLY_LIMIT": value}), \
+                     patch("shopsleuth.renderers.cloud_probe", return_value=200) as probe:
+                    r = self.client.post("/api/admin/browserless-cloud-test", json={"confirmed": True}, headers=self.csrf)
+                    self.assertEqual(r.status_code, 429)
+                    self.assertEqual(db.fetch_health(self.database)["cloud_requests"], 0)
+                    probe.assert_not_called()
+
     def test_cloud_connection_rejection_is_redacted_and_still_reserved(self):
         self.login(["users", "admins"])
         with patch.dict("os.environ", {"SHOPSLEUTH_BROWSERLESS_CLOUD_TOKEN": FIXTURE_TOKEN}, clear=True), \
