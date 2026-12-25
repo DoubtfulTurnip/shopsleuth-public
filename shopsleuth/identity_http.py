@@ -15,25 +15,42 @@ from .settings import InvalidSettings, RevisionConflict, SettingsUnavailable
 CLIENT_KWARGS = {"scope": "openid profile", "code_challenge_method": "S256", "timeout": 8}
 
 
-def auth_client(config, name, credentials):
+def auth_client(config, name, credentials, options=None):
+    options = options or Config.protocol_defaults(config)
     return FlaskOAuth2App(FlaskIntegration(name), name=name,
                           client_id=credentials["client_id"], client_secret=credentials["client_secret"],
-                          client_kwargs=CLIENT_KWARGS,
+                          client_kwargs=CLIENT_KWARGS | {"scope": " ".join(options["scopes"])},
                           server_metadata_url=config["OIDC_ISSUER"] + ".well-known/openid-configuration")
+
+
+def trial_configuration(config, current, kind):
+    """Resolve a staged credential or protocol proof without accepting caller endpoints."""
+    if kind == "protocol":
+        draft = identity.protocol_draft(config, current)
+        if not draft:
+            raise InvalidSettings("Save the current protocol draft first.")
+        return draft, identity.credentials(config, current), draft["options"], draft["context"]
+    draft = current.get("candidate")
+    if not draft:
+        raise InvalidSettings("Save an OIDC client draft first.")
+    return draft, draft, identity.protocol_values(config, current), None
 
 
 def verify_callback(app, path, has_admin_access):
     trial = session.pop("oidc_trial", None)
+    if trial is not None:
+        session.needs_save = True
     if trial is None or not has_admin_access():
         return redirect("/admin/identity?trial=failed")
-    session.needs_save = True
     try:
         if not secrets.compare_digest(trial["state"], request.args.get("state", "")) or trial["expires"] < time.time():
             raise ValueError("Unexpected proof callback")
-        draft = identity.available(path, app.config).get("candidate")
-        if not draft or draft["id"] != trial["draft"]:
+        kind = trial.get("kind", "client")
+        current = identity.available(path, app.config)
+        draft, credentials, options, context = trial_configuration(app.config, current, kind)
+        if draft["id"] != trial["draft"] or options != trial.get("options") or context != trial.get("context"):
             raise RevisionConflict
-        token = auth_client(app.config, "oidc_trial", draft).authorize_access_token()
+        token = auth_client(app.config, "oidc_trial", credentials, options).authorize_access_token()
         claim = token["userinfo"]
         issuer = app.config["OIDC_ISSUER"]
         groups = claim.get("groups")
@@ -43,7 +60,10 @@ def verify_callback(app, path, has_admin_access):
                 or not any(g in groups for g in Config.member_groups(app.config))
                 or not any(g in groups for g in app.config["OIDC_ADMIN_GROUPS"])):
             raise ValueError("Unexpected administrator proof identity")
-        identity.prove(path, app.config, draft["id"], session["owner"])
+        if kind == "protocol":
+            identity.prove_protocol(path, app.config, draft["id"], session["owner"], context)
+        else:
+            identity.prove(path, app.config, draft["id"], session["owner"], options)
         return redirect("/admin/identity?trial=verified")
     except Exception:
         app.logger.warning("OIDC draft verification rejected")
@@ -88,18 +108,24 @@ def register(app, path, has_admin_access):
     def test_identity_settings():
         if not has_admin_access():
             abort(403)
-        if lock := identity.editability(app.config)[0]:
+        document = request.get_json(silent=True)
+        if document not in ({}, {"kind": "protocol"}):
+            return jsonify(error="Choose a supported OIDC draft."), 400
+        kind = document.get("kind", "client")
+        if kind == "client" and (lock := identity.editability(app.config)[0]):
             return jsonify(error=lock), 400
         try:
-            draft = identity.available(path, app.config).get("candidate")
-            if not draft:
-                return jsonify(error="Save an OIDC draft first."), 400
+            current = identity.available(path, app.config)
+            draft, credentials, options, context = trial_configuration(app.config, current, kind)
             state = secrets.token_urlsafe(32)
-            session["oidc_trial"] = {"draft": draft["id"], "state": state, "expires": int(time.time()) + 600}
+            session["oidc_trial"] = {"draft": draft["id"], "kind": kind, "options": options, "context": context,
+                                     "state": state, "expires": int(time.time()) + 600}
             session.needs_save = True
-            response = auth_client(app.config, "oidc_trial", draft).authorize_redirect(
+            response = auth_client(app.config, "oidc_trial", credentials, options).authorize_redirect(
                 app.config["APP_URL"] + "/oauth/callback", state=state, prompt="login")
             return jsonify(url=response.headers["Location"])
+        except InvalidSettings as error:
+            return jsonify(error=str(error)), 400
         except Exception:
             session.pop("oidc_trial", None)
             app.logger.warning("OIDC draft verification unavailable")

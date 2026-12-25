@@ -1,5 +1,6 @@
 """ShopSleuth web entry point."""
 import json
+import hashlib
 import secrets
 import sqlite3
 import time
@@ -79,7 +80,7 @@ def create_app(settings=None):
     authentik = oauth.register(
         "authentik", **bootstrap,
         server_metadata_url=issuer + ".well-known/openid-configuration",
-        client_kwargs={"scope": "openid profile", "code_challenge_method": "S256", "timeout": 8},
+        client_kwargs={"scope": " ".join(Config.protocol_defaults(app.config)["scopes"]), "code_challenge_method": "S256", "timeout": 8},
     )
 
     def has_admin_access():
@@ -94,9 +95,15 @@ def create_app(settings=None):
     def current_identity():
         state = identity_store.available(database, app.config)
         active = state.get("active")
-        if active:
-            return state, identity_http.auth_client(app.config, "authentik", active), active["id"]
-        return state, authentik, "deployment"
+        options = identity_store.protocol_values(app.config, state)
+        binding = active["id"] if active else "deployment"
+        if options != {"scopes": list(Config.REQUIRED_SCOPES), "prompt": ""}:
+            binding += ":" + hashlib.sha256(json.dumps(options, sort_keys=True).encode()).hexdigest()
+        client = authentik
+        if active or options != Config.protocol_defaults(app.config):
+            client = identity_http.auth_client(app.config, "authentik", identity_store.credentials(app.config, state), options)
+        return state, client, binding, options
+
 
     @app.before_request
     def require_session():
@@ -271,9 +278,10 @@ def create_app(settings=None):
             return redirect("/")
         session.needs_save = True
         try:
-            _, client, binding = current_identity()
+            _, client, binding, options = current_identity()
             session["oidc_login_binding"] = binding
-            return client.authorize_redirect(app.config["APP_URL"] + "/oauth/callback")
+            kwargs = {"prompt": options["prompt"]} if options["prompt"] else {}
+            return client.authorize_redirect(app.config["APP_URL"] + "/oauth/callback", **kwargs)
         except Exception:
             app.logger.warning("OIDC authorisation unavailable")
             return "Sign-in is currently unavailable.", 503
@@ -288,7 +296,7 @@ def create_app(settings=None):
             return "Sign-in expired. Return to the home page and try again.", 400
         session.needs_save = True
         try:
-            current, client, binding = current_identity()
+            current, client, binding, _ = current_identity()
             if session.get("oidc_login_binding", "deployment") != binding:
                 raise ValueError("OIDC settings changed during sign-in")
             token = client.authorize_access_token()

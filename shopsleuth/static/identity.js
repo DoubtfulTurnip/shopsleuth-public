@@ -20,6 +20,9 @@ function show(data) {
   get("oidc-panel").hidden = false;
   get("oidc-issuer").textContent = data.issuer + " (set by OIDC_ISSUER)";
   get("oidc-callback").textContent = data.callback + " (set by APP_URL)";
+  get("oidc-discovery").textContent = data.discovery_url + " (derived from OIDC_ISSUER)";
+  get("oidc-web-client").textContent = (data.web_client_allowed ? "Enabled" : "Disabled") + " (OIDC_ALLOW_WEB_CLIENT)";
+  get("oidc-deployment-only").textContent = (data.deployment_only ? "Enabled" : "Disabled") + " (OIDC_USE_DEPLOYMENT_ONLY)";
   get("oidc-admin-groups").textContent = (data.admin_groups.join(", ") || "None") + " (set by OIDC_ADMIN_GROUPS)";
   const sources = {
     admin: "WebUI", env: "OIDC_CLIENT_ID and OIDC_CLIENT_SECRET", recovery: "deployment recovery",
@@ -35,6 +38,29 @@ function show(data) {
   get("oidc-test").disabled = Boolean(data.client_lock);
   get("oidc-discard").disabled = Boolean(data.client_lock);
   get("oidc-activate").disabled = Boolean(data.client_lock) || !data.proof_ready;
+  const protocol = data.protocol;
+  const draft = data.protocol_draft;
+  get("oidc-protocol-form").hidden = false;
+  const scopes = draft?.scopes || protocol.scopes.value;
+  for (const [name, scope] of [["oidc-scope-email", "email"], ["oidc-scope-groups", "groups"]]) {
+    get(name).checked = scopes.includes(scope);
+    get(name).disabled = Boolean(protocol.scopes.lock);
+  }
+  get("oidc-prompt").value = draft?.prompt ?? protocol.prompt.value;
+  get("oidc-prompt").disabled = Boolean(protocol.prompt.lock);
+  for (const [field, id] of [["scopes", "oidc-scope-source"], ["prompt", "oidc-prompt-source"]]) {
+    const record = protocol[field];
+    const current = Array.isArray(record.value) ? record.value.join(" ") : record.value || "Provider default";
+    const message = "Live: " + current + " (" + record.source + "). ";
+    get(id).textContent = message + (record.lock ? record.lock + (record.lock === "Managed by " + record.env + "." ? " Remove " + record.env + " from deployment to edit here." : "") : "WebUI changes need verification; " + record.env + " takes priority when set.");
+  }
+  const protocolLocked = Boolean(protocol.scopes.lock && protocol.prompt.lock);
+  get("oidc-protocol-save").disabled = protocolLocked;
+  get("oidc-protocol-actions").hidden = !draft;
+  get("oidc-protocol-test").disabled = protocolLocked;
+  get("oidc-protocol-discard").disabled = protocolLocked;
+  get("oidc-protocol-activate").disabled = protocolLocked || !data.protocol_proof_ready;
+  get("oidc-protocol-draft").textContent = draft ? "Draft (not live): " + draft.scopes.join(" ") + "; prompt: " + (draft.prompt || "Provider default") : "No protocol draft.";
   const rows = get("identity-group-options");
   rows.replaceChildren();
   for (const group of data.allowed_groups) {
@@ -53,7 +79,9 @@ function show(data) {
 }
 
 function mutate(action, extra, message, confirmed = false) {
-  if (!settings || busy || (action === "groups" ? settings.group_lock : settings.client_lock)) return;
+  if (!settings || busy) return;
+  const locked = action.startsWith("protocol_") ? settings.protocol.scopes.lock && settings.protocol.prompt.lock : action === "groups" ? settings.group_lock : settings.client_lock;
+  if (locked) return;
   busy = true;
   status.textContent = "Saving…";
   api(base, {revision: settings.revision, action, ...extra}, confirmed)
@@ -86,6 +114,37 @@ get("oidc-test").addEventListener("click", async () => {
     status.textContent = error.message;
     busy = false;
   }
+});
+get("oidc-protocol-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  if (!settings || busy) return;
+  if (settings.protocol_draft && !await confirmAction("Replace protocol draft?", "The previous draft and verification will be discarded. Live sign-in is unchanged.", "Replace draft")) return;
+  const changes = {};
+  if (!settings.protocol.scopes.lock) {
+    changes.scopes = ["openid", "profile"];
+    if (get("oidc-scope-email").checked) changes.scopes.push("email");
+    if (get("oidc-scope-groups").checked) changes.scopes.push("groups");
+  }
+  if (!settings.protocol.prompt.lock) changes.prompt = get("oidc-prompt").value;
+  mutate("protocol_stage", {changes}, "Protocol draft saved. Live sign-in is unchanged.", true);
+});
+get("oidc-protocol-test").addEventListener("click", async () => {
+  if (busy || !settings?.protocol_draft) return;
+  busy = true;
+  status.textContent = "Opening the trusted provider for protocol verification.";
+  try {
+    const data = await api(base + "/test", {kind: "protocol"});
+    window.location.assign(data.url);
+  } catch (error) {
+    status.textContent = error.message;
+    busy = false;
+  }
+});
+get("oidc-protocol-activate").addEventListener("click", async () => {
+  if (await confirmAction("Activate verified protocol?", "New sign-ins will use the verified scopes and login prompt. Existing sessions are unchanged.", "Activate protocol")) mutate("protocol_activate", {}, "Verified protocol activated.", true);
+});
+get("oidc-protocol-discard").addEventListener("click", async () => {
+  if (await confirmAction("Discard protocol draft?", "Live sign-in is unchanged.", "Discard protocol")) mutate("protocol_discard", {}, "Protocol draft discarded.", true);
 });
 get("identity-groups").addEventListener("submit", async event => {
   event.preventDefault();

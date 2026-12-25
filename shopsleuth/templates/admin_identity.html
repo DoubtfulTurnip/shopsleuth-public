@@ -42,12 +42,17 @@
       <dl class="health-details">
         <dt>Trusted issuer</dt><dd id="oidc-issuer"></dd>
         <dt>Callback URL</dt><dd id="oidc-callback"></dd>
+        <dt>Discovery metadata</dt><dd id="oidc-discovery"></dd>
+        <dt>Authorization, token, user info and keys</dt><dd>Discovered from the trusted issuer. Not separate editable destinations.</dd>
+        <dt>End session</dt><dd>Local ShopSleuth session is revoked on sign-out. No independently configurable remote logout redirect.</dd>
         <dt>Administrator groups</dt><dd id="oidc-admin-groups"></dd>
         <dt>Active client ID</dt><dd id="oidc-active"></dd>
         <dt>Recovery client ID</dt><dd id="oidc-recovery"></dd>
+        <dt>Web-managed credentials</dt><dd id="oidc-web-client"></dd>
+        <dt>Deployment recovery override</dt><dd id="oidc-deployment-only"></dd>
         <dt>Draft client ID</dt><dd id="oidc-draft"></dd>
       </dl>
-      <p>The issuer, callback and administrator groups are pinned in deployment. Keep your deployment credentials available for recovery. A new client can change user identifiers; verify it with your administrator account before activating.</p>
+      <p>These destinations and trust anchors are deployment-owned: changing them could redirect credentials, alter account ownership or grant administrator access. Keep your deployment credentials available for recovery. A new client can change user identifiers; verify it with your administrator account before activating.</p>
       <p id="oidc-client-source" class="field-help"></p>
       <form id="oidc-form" class="integration-settings" autocomplete="off">
         <label for="oidc-client-id">Replacement client ID</label>
@@ -62,6 +67,30 @@
         <button type="button" id="oidc-discard" class="danger">Discard draft</button>
       </div>
     </div>
+  </section>
+  <section class="admin-section" aria-labelledby="protocol-title">
+    <h2 id="protocol-title">OpenID Connect options</h2>
+    <p>Choose the scopes required by your provider and whether new logins request fresh authentication. A draft must be verified by the same administrator before activation; existing sign-ins are unchanged.</p>
+    <form class="report integration-settings identity-panel" id="oidc-protocol-form" hidden>
+      <h3>Requested scopes</h3>
+      <p>OpenID and profile are required. Optional scopes are sent only to the trusted provider. Group claims are still mandatory for authorized sign-ins.</p>
+      <label><input type="checkbox" checked disabled> openid (required)</label>
+      <label><input type="checkbox" checked disabled> profile (required)</label>
+      <label><input type="checkbox" id="oidc-scope-email"> email</label>
+      <label><input type="checkbox" id="oidc-scope-groups"> groups</label>
+      <p id="oidc-scope-source" class="field-help" aria-live="polite"></p>
+      <label for="oidc-prompt">Login prompt</label>
+      <select id="oidc-prompt"><option value="">Provider default</option><option value="login">Require fresh authentication</option></select>
+      <p id="oidc-prompt-source" class="field-help" aria-live="polite"></p>
+      <div class="app-limit-actions"><button type="submit" id="oidc-protocol-save">Save protocol draft</button></div>
+      <p id="oidc-protocol-draft" role="status"></p>
+      <div id="oidc-protocol-actions" class="app-limit-actions" hidden>
+        <button type="button" id="oidc-protocol-test">Verify protocol draft</button>
+        <button type="button" id="oidc-protocol-activate">Activate protocol draft</button>
+        <button type="button" class="secondary" id="oidc-protocol-discard">Discard protocol draft</button>
+      </div>
+      <p class="field-help">S256 PKCE, signed identity tokens and the application callback remain mandatory. <a href="{{ url_for('admin_page') }}#appearance-title">Edit the sign-in button label</a> in Appearance.</p>
+    </form>
   </section>
   <section class="admin-section" aria-labelledby="groups-title">
     <h2 id="groups-title">Member access</h2>

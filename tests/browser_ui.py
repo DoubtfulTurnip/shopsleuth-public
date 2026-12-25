@@ -348,6 +348,16 @@ def exercise(browser, base, width, height, output):
     page.get_by_role("button", name="Discard draft").click()
     dialog.get_by_role("button", name="Discard draft").click()
     expect(page.locator("#oidc-draft")).not_to_contain_text("draft-fixture")
+    expect(page.locator("#oidc-scope-source")).to_contain_text("OIDC_SCOPE")
+    page.locator("#oidc-scope-email").check()
+    page.locator("#oidc-prompt").select_option("login")
+    page.get_by_role("button", name="Save protocol draft").click()
+    expect(page.locator("#oidc-protocol-draft")).to_contain_text("openid profile email")
+    expect(page.locator("#oidc-scope-source")).to_contain_text("Live: openid profile (default)")
+    expect(page.get_by_role("button", name="Activate protocol draft")).to_be_disabled()
+    page.get_by_role("button", name="Discard protocol draft").click()
+    dialog.get_by_role("button", name="Discard protocol", exact=True).click()
+    expect(page.locator("#oidc-protocol-draft")).to_have_text("No protocol draft.")
     assert page.evaluate("document.documentElement.scrollWidth === window.innerWidth")
     assert not failures, failures
     with patch.dict(os.environ, {"SHOPSLEUTH_MAX_ACTIVE_JOBS": "29",
