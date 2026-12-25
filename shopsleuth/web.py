@@ -247,17 +247,14 @@ def create_app(settings=None):
     def admin_openrouter_models():
         if not has_admin_access():
             abort(403)
-        import re
         from .sources import openrouter_models
         document = request.get_json(silent=True)
-        if (not isinstance(document, dict) or set(document) != {"query"}
-                or not isinstance(document["query"], str)
-                or (document["query"] and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:/ -]{2,79}", document["query"]))):
-            return jsonify(error="Enter at least three model-name characters."), 400
+        if not isinstance(document, dict) or set(document) != {"refresh"} or type(document["refresh"]) is not bool:
+            return jsonify(error="Invalid catalog request."), 400
         try:
-            return jsonify(models=openrouter_models(document["query"]))
+            return jsonify(models=openrouter_models(document["refresh"]))
         except Exception:
-            return jsonify(error="Model catalog unavailable. Enter the model ID manually."), 502
+            return jsonify(error="Model catalog unavailable. Try refreshing again shortly."), 502
 
     @app.post("/api/admin/openrouter-pricing")
     def admin_openrouter_pricing():

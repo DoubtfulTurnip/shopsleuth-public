@@ -141,6 +141,10 @@ function show(settings) {
     for (const field of editableFields) {
       const input = form.elements[field];
       if (!input) continue;
+      if (field === "model" && input.matches("[data-openrouter-model-list]") && provider.model &&
+          !Array.from(input.options).some(option => option.value === provider.model)) {
+        input.add(new Option(provider.model + " (saved model)", provider.model));
+      }
       input.value = field === "endpoint" && provider.endpoint_draft ? provider.endpoint_draft : provider[field] ?? "";
       input.dataset.initial = input.value;
     }
@@ -174,6 +178,11 @@ function show(settings) {
     if (modelList) {
       modelList.dataset.locked = !settings.editable || Boolean(provider.locked.model) ? "1" : "0";
       modelList.disabled = modelList.dataset.locked === "1";
+      for (const control of form.querySelectorAll("[data-openrouter-filter], [data-openrouter-refresh]")) {
+        control.dataset.locked = modelList.dataset.locked;
+        control.disabled = modelList.disabled;
+      }
+      modelList.dispatchEvent(new Event("catalog-sync"));
     }
     const cloudTest = form.querySelector("[data-cloud-test]");
     if (cloudTest) {
@@ -280,14 +289,14 @@ for (const form of forms) {
   if (lookupButton) {
     const fields = form.elements, status = form.querySelector("[data-openrouter-prices-status]");
     const prices = ["input_usd_per_million", "output_usd_per_million"];
-    let lookupSequence = 0, catalogSequence = 0, debounce = null, lastAutoModel = null;
+    let lookupSequence = 0, lastAutoModel = null;
     async function lookupPrices(automatic = false) {
       const model = fields.model.value.trim();
       if (automatic && lastAutoModel === model) return;
       lastAutoModel = model;
       const sequence = ++lookupSequence;
       if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9][A-Za-z0-9_.:-]*$/.test(model)) {
-        status.textContent = "Enter or select a complete provider/model ID.";
+        status.textContent = "Choose a model from the catalog.";
         return;
       }
       // Never silently carry an old model's editable prices over to a new model.
@@ -317,42 +326,63 @@ for (const form of forms) {
       if (fields.model.value.trim() !== fields.model.dataset.initial || lastAutoModel !== null) lookupPrices(true);
     });
     const list = form.querySelector("[data-openrouter-model-list]");
+    const filter = form.querySelector("[data-openrouter-filter]");
+    const refresh = form.querySelector("[data-openrouter-refresh]");
     const modelListStatus = document.querySelector("#openrouter-model-list-status");
-    async function loadCatalog(query) {
-      const sequence = ++catalogSequence;
-      if (list.dataset.locked === "1") return;
-      modelListStatus.textContent = "Loading public models.";
+    let catalog = null, loading = false, failed = false;
+    function renderCatalog() {
+      if (!catalog) return;
+      const selected = list.value;
+      const query = filter.value.trim().toLowerCase();
+      const matches = catalog.filter(id => id.toLowerCase().includes(query));
+      const displayed = [...matches];
+      if (selected && !displayed.includes(selected)) displayed.unshift(selected);
+      list.replaceChildren(new Option("Choose a model", ""), ...displayed.map(id => {
+        const option = new Option(id, id);
+        if (!catalog.includes(id)) {
+          option.text = id + " (saved model — not in catalog)";
+          option.disabled = true;
+        }
+        return option;
+      }));
+      list.value = selected;
+      modelListStatus.textContent = (failed ? "Refresh unavailable. Showing last loaded catalog. " : "") +
+        matches.length + " of " + catalog.length + " models shown." +
+        (selected && !catalog.includes(selected) ? " Saved model is not in the current catalog; choose another to replace it." : "");
+    }
+    async function loadCatalog(force = false) {
+      if (loading || list.dataset.locked === "1") return;
+      loading = true;
+      refresh.disabled = true;
+      modelListStatus.textContent = "Loading public model catalog.";
       try {
         const response = await fetch("/api/admin/openrouter-models", {
           method: "POST", headers: {"Content-Type": "application/json", "X-CSRF-Token": csrfToken},
-          body: JSON.stringify({query})
+          body: JSON.stringify({refresh: force})
         });
-        if (!response.ok) throw new Error("Model catalog unavailable.");
         const result = await response.json();
-        if (sequence !== catalogSequence || list.dataset.locked === "1" || (query && fields.model.value.trim() !== query)) return;
-        list.replaceChildren(new Option("Choose a model", ""), ...result.models.map(id => new Option(id, id)));
-        if (result.models.includes(fields.model.value.trim())) list.value = fields.model.value.trim();
-        modelListStatus.textContent = result.models.length ? "Choose a model or refine the search above." : "No matching models. Enter an exact ID to look up prices.";
+        if (!response.ok) throw new Error("Model catalog unavailable.");
+        catalog = result.models;
+        failed = false;
+        renderCatalog();
       } catch (_) {
-        if (sequence === catalogSequence) modelListStatus.textContent = "Model catalog unavailable. Manual entry still works.";
+        failed = true;
+        if (catalog) renderCatalog();
+        else modelListStatus.textContent = "Model catalog unavailable. Saved configuration is unchanged. Refresh to retry.";
+      } finally {
+        loading = false;
+        refresh.disabled = refresh.dataset.locked === "1";
       }
     }
     form.closest("details").addEventListener("toggle", () => {
-      if (form.closest("details").open && list.options.length === 1 && list.dataset.locked === "0") loadCatalog("");
+      if (form.closest("details").open) loadCatalog();
     });
-    fields.model.addEventListener("input", () => {
-      clearTimeout(debounce);
-      ++catalogSequence;
-      const query = fields.model.value.trim();
-      if (!query) { loadCatalog(""); return; }
-      if (query.length < 3 || query.length > 80) return;
-      debounce = setTimeout(() => loadCatalog(query), 450);
+    list.addEventListener("catalog-sync", () => {
+      if (catalog) renderCatalog();
+      else if (form.closest("details").open) loadCatalog();
     });
-    list.addEventListener("change", () => {
-      if (!list.value || list.dataset.locked === "1") return;
-      fields.model.value = list.value;
-      lookupPrices(true);
-    });
+    filter.addEventListener("input", renderCatalog);
+    refresh.addEventListener("click", () => loadCatalog(true));
   }
   form.querySelector("[data-save-url]")?.addEventListener("click", async event => {
     if (event.currentTarget.disabled) return;
