@@ -2,6 +2,7 @@ import json
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from shopsleuth import community, db
@@ -29,13 +30,16 @@ class CommunityTests(unittest.TestCase):
                                (sid, json.dumps({"owner": owner, "csrf": "test"}), int(time.time()) + 300))
         self.client.set_cookie("__Host-shopsleuth", sid, secure=True)
 
-    def add(self, owner, idx, **metadata):
+    def add(self, owner, idx, *, classified=False, **metadata):
         url = f"https://shop.example/item-{idx}"
         context = community.prepare(self.secret, owner, url, metadata)
-        jid = db.enqueue(self.path, owner, url, context=context)
+        jid = db.enqueue(self.path, owner, url, context=context,
+                         community_candidate=community.candidate_allowed(url, metadata))
+        self.assertEqual(db.claim(self.path)["id"], jid)
+        db.finish(self.path, jid, {"evidence": ["fixture"]}, community_eligible=classified)
         yesterday = int(time.time()) - 86400
         with db.connection(self.path) as connection:
-            connection.execute("UPDATE jobs SET created=?,started=?,finished=?,status='done' WHERE id=?",
+            connection.execute("UPDATE jobs SET created=?,started=?,finished=? WHERE id=?",
                                (yesterday, yesterday, yesterday, jid))
         return jid
 
@@ -46,35 +50,81 @@ class CommunityTests(unittest.TestCase):
         self.assertEqual(self.client.post("/api/profile/statistics", json={"enabled": False},
                                          headers={"X-CSRF-Token": "test"}).status_code, 400)
         self.assertTrue(self.client.get("/api/profile/statistics").json["enabled"])
-        past = self.add("a", 1, category="ordinary")
+        past = self.add("a", 1, classified=True)
+        pending = db.enqueue(self.path, "a", "https://shop.example/pending", community_candidate=True)
+        self.assertEqual(db.claim(self.path)["id"], pending)
         self.assertEqual(self.client.post("/api/profile/statistics", json={"enabled": False},
                                          headers=self.headers).json, {"enabled": False})
-        disabled = self.add("a", 2, category="ordinary")
+        # Opt-in does not resurrect previous work or a still-running check.
+        self.client.post("/api/profile/statistics", json={"enabled": True}, headers=self.headers)
+        db.finish(self.path, pending, {"evidence": ["fixture"]}, community_eligible=True)
+        self.client.post("/api/profile/statistics", json={"enabled": False}, headers=self.headers)
+        disabled = self.add("a", 2, classified=True)
         self.client.post("/api/profile/statistics", json={"enabled": True}, headers=self.headers)
         with db.connection(self.path) as connection:
-            for jid in (past, disabled):
-                self.assertEqual(connection.execute("SELECT eligible FROM job_context WHERE job_id=?",
-                                                    (jid,)).fetchone()["eligible"], 0)
+            for jid in (past, pending, disabled):
+                self.assertIsNone(connection.execute("SELECT eligible FROM community_eligibility WHERE job_id=?",
+                                                     (jid,)).fetchone())
 
     def test_anonymous_aggregate_no_small_cohorts_or_sensitive_checks(self):
         for idx in range(4):
-            self.add(f"person{idx}", idx, category="ordinary")
+            self.add(f"person{idx}", idx, classified=True)
         for idx in range(10):
-            self.add(f"private{idx}", idx, category="sensitive")
-            self.add(f"unknown{idx}", idx, source="instagram")
-            self.add(f"notes{idx}", idx, category="ordinary", notes="private text")
+            self.add(f"private{idx}", idx, classified=True, category="sensitive")
+            self.add(f"unknown{idx}", idx, category="ordinary")
+            self.add(f"notes{idx}", idx, classified=True, notes="private text")
         self.assertEqual(community.summary(self.path), {"available": False})
-        self.add("fifth", 9, category="ordinary")
+        self.add("fifth", 9, classified=True)
         self.assertEqual(community.summary(self.path),
                          {"available": True, "checks": 5, "contributors": 5})
         community.set_sharing(self.path, "fifth", False)
         self.assertEqual(community.summary(self.path), {"available": False})
 
-    def test_sensitive_url_query_and_invalid_fields(self):
-        for url in ("https://adult.example/item", "https://shop.example/sex-toy",
-                    "https://shop.example/regular?tracking=x"):
-            value = community.prepare(self.secret, "a", url, {"category": "ordinary"})
-            self.assertEqual(value[2], 0)
+    def test_legacy_client_categories_cannot_grant_eligibility(self):
+        self.sign_in("a")
+        url = "https://shop.example/item"
+        response = self.client.post("/api/jobs", json={"url": url, "category": "ordinary"}, headers=self.headers)
+        jid = response.json["id"]
+        self.assertEqual(db.claim(self.path)["id"], jid)
+        db.finish(self.path, jid, {"evidence": ["fixture"]})
+        with db.connection(self.path) as connection:
+            self.assertIsNone(connection.execute("SELECT eligible FROM community_eligibility WHERE job_id=?",
+                                                 (jid,)).fetchone())
+        response = self.client.post("/api/jobs", json={"url": url, "category": "sensitive"}, headers=self.headers)
+        private = response.json["id"]
+        self.assertNotEqual(private, jid)
+        self.assertEqual(db.claim(self.path)["id"], private)
+        db.finish(self.path, private, {"evidence": ["fixture"]}, community_eligible=True)
+        with db.connection(self.path) as connection:
+            self.assertIsNone(connection.execute("SELECT eligible FROM community_eligibility WHERE job_id=?",
+                                                 (private,)).fetchone())
+
+    def test_legacy_eligible_rows_are_not_counted_after_upgrade(self):
+        yesterday = int(time.time()) - 86400
+        for idx in range(5):
+            jid = self.add(f"legacy-{idx}", idx, source="instagram")
+            with db.connection(self.path) as connection:
+                connection.execute("UPDATE job_context SET eligible=1 WHERE job_id=?", (jid,))
+                connection.execute("UPDATE jobs SET created=?, finished=? WHERE id=?", (yesterday, yesterday, jid))
+        # The new additive table is never backfilled from old user selections.
+        db.initialise(self.path)
+        self.assertEqual(community.summary(self.path), {"available": False})
+
+    def test_caps_rounding_and_completed_utc_window_unchanged(self):
+        for idx in range(6):
+            self.add(f"owner-{idx}", idx, classified=True)
+        for idx in range(9):
+            self.add("owner-0", idx+20, classified=True)
+        self.assertEqual(community.summary(self.path), {"available": True, "checks": 10, "contributors": 5})
+
+    def test_notes_query_fragment_and_invalid_fields_excluded(self):
+        for url, metadata in (
+            ("https://shop.example/regular?tracking=x", {}),
+            ("https://shop.example/regular", {"url": "https://shop.example/regular#private"}),
+            ("https://shop.example/regular", {"notes": "private"}),
+            ("https://shop.example/regular", {"category": "sensitive"}),
+        ):
+            self.assertFalse(community.candidate_allowed(url, metadata))
         self.sign_in("a")
         for metadata in ({"source": "bad"}, {"category": "untrusted"}, {"notes": "x"*601},
                          {"notes": 123}):
@@ -97,6 +147,7 @@ class CommunityTests(unittest.TestCase):
             value = connection.execute("SELECT payload,eligible FROM job_context WHERE job_id=?", (jid,)).fetchone()
             self.assertNotIn(b"<private>", value["payload"])
             self.assertEqual(value["eligible"], 0)
+            self.assertNotIn("category", community.decode(self.secret, value["payload"]))
         self.sign_in("b")
         self.assertEqual(self.client.get("/api/jobs/" + jid).status_code, 404)
         self.assertNotIn(b"<private>", self.client.get("/").data)

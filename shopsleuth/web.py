@@ -222,8 +222,10 @@ def create_app(settings=None):
             return jsonify(error="The saved endpoint did not respond. Check the service and the web container's network route."), 502
         if provider == "firecrawl" and status != 200:
             return jsonify(error=f"Firecrawl responded with HTTP {status}, but is not ready. Credentials and rendering were not tested."), 502
-        label = "Firecrawl readiness passed" if provider == "firecrawl" else "Endpoint reachable"
+        label = "Firecrawl readiness passed" if provider == "firecrawl" else "Browserless reachable"
         message = f"{label} (HTTP {status}). Credentials and rendering were not tested."
+        if provider == "browserless" and status in (401, 403):
+            message = "Browserless reachable and authentication is required. The saved token was not tested."
         if probe_only:
             message += " Rendering remains disabled until network isolation is verified."
         if "endpoint" in document and endpoint != record["probe_endpoint"]:
@@ -333,7 +335,8 @@ def create_app(settings=None):
             limits = app_policy(database, app.config["SHOPSLEUTH_SETTINGS_KEY"])
             context = community.prepare(app.config["SECRET_KEY"], session["owner"], url, body)
             job_id = enqueue(database, session["owner"], url, max_active_jobs=limits["max_active_jobs"],
-                             jobs_per_hour=limits["jobs_per_hour"], context=context)
+                             jobs_per_hour=limits["jobs_per_hour"], context=context,
+                             community_candidate=community.candidate_allowed(url, body))
         except UnsafeURL as error:
             return jsonify(error=str(error)), 400
         except QueueFull:

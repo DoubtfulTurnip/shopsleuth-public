@@ -85,15 +85,12 @@ form?.addEventListener("submit", async event => {
   if (button.disabled) return;
   const url = input.value;
   const source = form.querySelector("#source");
-  const category = form.querySelector("#category");
   const notes = form.querySelector("#notes");
   const payload = {url};
   const selectedSource = form.elements.source.value;
-  const selectedCategory = form.elements.category.value;
   if (selectedSource) payload.source = selectedSource;
-  if (selectedCategory) payload.category = selectedCategory;
   if (notes.value.trim()) payload.notes = notes.value;
-  for (const control of [source, category, notes]) control.disabled = true;
+  for (const control of [source, notes]) control.disabled = true;
   let hostname = "";
   try { hostname = new URL(url).hostname; } catch { /* Server validates the submitted URL. */ }
   button.disabled = true;
@@ -128,7 +125,7 @@ form?.addEventListener("submit", async event => {
   } finally {
     button.disabled = false;
     input.readOnly = false;
-    for (const control of [source, category, notes]) control.disabled = false;
+    for (const control of [source, notes]) control.disabled = false;
     form.removeAttribute("aria-busy");
   }
 });

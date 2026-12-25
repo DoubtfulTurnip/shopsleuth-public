@@ -3,11 +3,10 @@ import base64
 import hashlib
 import hmac
 import json
-import re
 import time
 from calendar import timegm
 from datetime import datetime, timezone
-from urllib.parse import unquote, urlsplit
+from urllib.parse import urlsplit
 
 from cryptography.fernet import Fernet, InvalidToken
 
@@ -20,13 +19,8 @@ SOURCES = {
     "reddit": "Reddit", "search": "Search engine", "friend": "Friend or family",
     "store": "In a shop", "other": "Other",
 }
-CATEGORIES = {"", "ordinary", "sensitive"}
-# Supplement explicit classification; never infer that an unknown check is safe.
-SENSITIVE = re.compile(
-    r"adult|porn|erotic|sex[-_ /]?toy|fetish|nsfw|gambl|casino|"
-    r"prescription|medical|medication|fertility|pregnan|abortion|"
-    r"religio|politic|weapon|firearm|cannabis|drug[-_ /]?test", re.I
-)
+# Historical clients may still send a category. It cannot grant eligibility.
+LEGACY_CATEGORIES = {"", "ordinary", "sensitive"}
 
 
 def sharing_enabled(path, owner):
@@ -46,6 +40,10 @@ def set_sharing(path, owner, enabled):
             # Opting out also withdraws retained contributions, even after later opting back in.
             db.execute("UPDATE job_context SET eligible=0 WHERE job_id IN "
                        "(SELECT id FROM jobs WHERE owner=?)", (owner,))
+            # Delete pending as well as completed candidates. A finishing worker
+            # cannot recreate them, even if the owner has since opted back in.
+            db.execute("DELETE FROM community_eligibility WHERE job_id IN "
+                       "(SELECT id FROM jobs WHERE owner=?)", (owner,))
 
 
 def _key(secret, purpose):
@@ -55,20 +53,27 @@ def _key(secret, purpose):
 def prepare(secret, owner, url, body):
     source, category, notes = (body.get(k, "") for k in ("source", "category", "notes"))
     if (not isinstance(source, str) or source not in SOURCES or not isinstance(category, str)
-            or category not in CATEGORIES or not isinstance(notes, str) or len(notes) > 600
+            or category not in LEGACY_CATEGORIES or not isinstance(notes, str) or len(notes) > 600
             or any(ord(ch) < 32 and ch not in "\t\n\r" for ch in notes)):
-        raise ValueError("Choose a listed source and category, with notes up to 600 characters.")
+        raise ValueError("Choose a listed source, with notes up to 600 characters.")
     notes = notes.strip()
-    if not (source or category or notes):
+    if not (source or notes or category == "sensitive"):
         return None
-    data = json.dumps({"source": source, "category": category, "notes": notes}, ensure_ascii=False,
+    # Do not retain new user-supplied categories. The legacy sensitive signal
+    # is a veto and affects deduplication, not a stored classification field.
+    data = json.dumps({"source": source, "notes": notes}, ensure_ascii=False,
                       separators=(",", ":")).encode()
-    # Sensitive, unclassified, query-bearing and free-text checks never contribute.
-    # The declared non-sensitive classification is required, and obvious sensitive URLs are suppressed.
-    eligible = category == "ordinary" and not notes and not urlsplit(url).query and not SENSITIVE.search(unquote(url))
-    fingerprint = hmac.new(_key(secret, "fingerprint"), owner.encode() + b"\0" + data, hashlib.sha256).hexdigest()
+    fingerprint_data = owner.encode() + b"\0" + data + (b"\0private" if category == "sensitive" else b"")
+    fingerprint = hmac.new(_key(secret, "fingerprint"), fingerprint_data, hashlib.sha256).hexdigest()
     payload = Fernet(base64.urlsafe_b64encode(_key(secret, "encryption"))).encrypt(data)
-    return fingerprint, payload, int(eligible)
+    return fingerprint, payload, 0
+
+
+def candidate_allowed(url, body):
+    """Called only after prepare has validated optional fields."""
+    original = urlsplit(body.get("url", url).strip())
+    return (not body.get("notes", "").strip() and body.get("category") != "sensitive"
+            and not original.query and not original.fragment and not urlsplit(url).query)
 
 
 def decode(secret, payload):
@@ -94,9 +99,9 @@ def summary(path, now=None):
         row = db.execute("""
             SELECT COUNT(*) AS contributors, SUM(MIN(n, 5)) AS completed FROM (
                 SELECT jobs.owner, COUNT(*) AS n FROM jobs
-                JOIN job_context ON job_context.job_id=jobs.id
+                JOIN community_eligibility ON community_eligibility.job_id=jobs.id
                 LEFT JOIN community_preferences ON community_preferences.owner=jobs.owner
-                WHERE job_context.eligible=1 AND COALESCE(community_preferences.enabled,1)=1
+                WHERE community_eligibility.eligible=1 AND COALESCE(community_preferences.enabled,1)=1
                     AND jobs.status='done' AND jobs.created>=? AND jobs.finished<?
                     AND jobs.finished IS NOT NULL GROUP BY jobs.owner
             )

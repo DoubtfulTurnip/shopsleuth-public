@@ -91,6 +91,12 @@ class FetchToolTests(TestCase):
                                      "metadata": {"statusCode": status, "sourceURL": url}}}).encode(), {})
             pool.return_value.request.return_value = provider_result(URL, 200)
             self.assertEqual(renderers.render("firecrawl", config, URL, (), None), PAGE)
+            self.assertEqual(pool.return_value.request.call_args.args[1], config["endpoint"] + "/v2/scrape")
+            pool.return_value.request.return_value = provider_result(URL, 200)
+            self.assertEqual(renderers.render("firecrawl", config | {"api_version": "v1"}, URL, (), None), PAGE)
+            self.assertEqual(pool.return_value.request.call_args.args[1], config["endpoint"] + "/v1/scrape")
+            with self.assertRaises(renderers.RenderingUnavailable):
+                renderers.render("firecrawl", config | {"api_version": "invalid"}, URL, (), None)
             for url, code in [(URL, 429), ("https://elsewhere.example/products/item", 200)]:
                 pool.return_value.request.return_value = provider_result(url, code)
                 with self.assertRaises(renderers.RenderingRefused):
