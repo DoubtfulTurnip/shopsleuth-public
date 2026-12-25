@@ -11,6 +11,8 @@ def env_groups(name):
 class Config:
     SECRET_KEY = os.getenv("SHOPSLEUTH_SESSION_SECRET")
     OIDC_ISSUER = os.getenv("OIDC_ISSUER", "").rstrip("/") + "/"
+    OIDC_SCOPE = os.getenv("OIDC_SCOPE")
+    OIDC_PROMPT = os.getenv("OIDC_PROMPT")
     OIDC_CLIENT_ID = os.getenv("OIDC_CLIENT_ID")
     OIDC_CLIENT_SECRET = os.getenv("OIDC_CLIENT_SECRET")
     OIDC_RECOVERY_CLIENT_ID = os.getenv("OIDC_RECOVERY_CLIENT_ID")
@@ -63,8 +65,32 @@ class Config:
             raise RuntimeError("Both OIDC_RECOVERY_CLIENT_ID and OIDC_RECOVERY_CLIENT_SECRET are required.")
         return {"client_id": client_id, "client_secret": secret}
 
+    SCOPES = ("openid", "profile", "email", "groups")
+    REQUIRED_SCOPES = ("openid", "profile")
+    PROMPTS = ("", "login")
+
+    @staticmethod
+    def normalise_scopes(scopes):
+        if (not isinstance(scopes, list) or any(not isinstance(item, str) for item in scopes)
+                or not set(Config.REQUIRED_SCOPES).issubset(scopes) or not set(scopes).issubset(Config.SCOPES)):
+            raise ValueError("Keep openid and profile; optional scopes are email and groups.")
+        return [scope for scope in Config.SCOPES if scope in scopes]
+
+    @staticmethod
+    def protocol_defaults(config):
+        scope = config["OIDC_SCOPE"]
+        prompt = config["OIDC_PROMPT"]
+        try:
+            scopes = Config.normalise_scopes(scope.split() if isinstance(scope, str) else list(Config.REQUIRED_SCOPES) if scope is None else scope)
+        except ValueError as error:
+            raise RuntimeError("OIDC_SCOPE is invalid. " + str(error)) from None
+        if prompt is not None and prompt not in Config.PROMPTS:
+            raise RuntimeError("OIDC_PROMPT must be empty (provider default) or login.")
+        return {"scopes": scopes, "prompt": prompt or ""}
+
     @staticmethod
     def require_auth(config):
+        Config.protocol_defaults(config)
         if set(Config.member_groups(config)) & set(config["OIDC_ADMIN_GROUPS"]):
             raise RuntimeError("OIDC administration requires a separate, restricted group.")
         if config["SHOPSLEUTH_SETTINGS_KEY"] and config["SHOPSLEUTH_SETTINGS_KEY"] == config["SECRET_KEY"]:

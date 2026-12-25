@@ -38,11 +38,9 @@ class IdentityTests(unittest.TestCase):
         return {"userinfo": {"iss": ISSUER, "sub": subject, "groups": groups, **extra}}
 
     def login(self, client, subject, groups, **extra):
-        sid = "t"*43
-        with db.connection(self.path) as con:
-            con.execute("INSERT OR REPLACE INTO sessions VALUES (?, ?, ?)",
-                        (sid, json.dumps({"oidc_login_binding": "deployment"}), int(time.time()) + 300))
-        client.set_cookie("__Host-shopsleuth", sid, secure=True)
+        client.delete_cookie("__Host-shopsleuth")
+        with patch(MOCK_AUTH, return_value=redirect(ISSUER + "authorize")):
+            self.assertEqual(client.get("/login").status_code, 302)
         with patch(MOCK_TOKEN, return_value=self.claim(subject, groups, **extra)):
             response = client.get("/oauth/callback")
         if response.status_code != 302:
@@ -163,3 +161,112 @@ class IdentityTests(unittest.TestCase):
             con.execute("UPDATE sessions SET data=? WHERE id=?", (json.dumps(data), sid))
         self.assertEqual(self.client.get(BASE).status_code, 403)
         self.assertEqual(self.client.get(BASE+"/users").status_code, 403)
+
+    def test_runtime_protocol_options_are_staged_even_when_client_is_env_owned(self):
+        self.app = create_app(self.config | {"OIDC_CLIENT_ID": "env-client", "OIDC_CLIENT_SECRET": SECRET,
+                                            "ALLOWED_GROUPS": ("shoppers",)})
+        self.client = self.app.test_client()
+        self.admin()
+        initial = self.client.get(BASE).json
+        self.assertIn("OIDC_CLIENT_ID", initial["client_lock"])
+        self.assertEqual(initial["protocol"]["scopes"]["value"], ["openid", "profile"])
+        self.assertEqual(initial["protocol"]["prompt"]["source"], "default")
+        self.assertEqual(self.update("protocol_stage", 0, changes={"scopes": ["profile"]}).status_code, 400)
+        self.assertEqual(self.update("protocol_stage", 0, changes={"prompt": "none"}).status_code, 400)
+        result = self.update("protocol_stage", 0, changes={"scopes": ["openid", "profile", "email"], "prompt": "login"})
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(result.json["protocol"]["scopes"]["value"], ["openid", "profile"])
+        self.assertEqual(result.json["protocol_draft"]["scopes"], ["openid", "profile", "email"])
+        self.assertEqual(self.update("protocol_activate", 1).status_code, 400)
+        def begin():
+            def auth(client, callback, **kwargs):
+                self.assertEqual(client.client_id, "env-client")
+                self.assertEqual(client.client_kwargs["scope"], "openid profile email")
+                self.assertEqual(kwargs["prompt"], "login")
+                return redirect(ISSUER + "authorize?" + urlencode({"state": kwargs["state"]}))
+            with patch(MOCK_AUTH, autospec=True, side_effect=auth):
+                response = self.client.post(BASE+"/test", json={"kind": "protocol"}, headers=self.headers)
+            self.assertEqual(response.status_code, 200)
+            return response.json["url"].split("?")[1]
+        query = begin()
+        with patch(MOCK_TOKEN, return_value=self.claim("other-admin", ["shoppers", "admins"])):
+            self.assertTrue(self.client.get("/oauth/callback?"+query).location.endswith("?trial=failed"))
+        self.assertFalse(self.client.get(BASE).json["protocol_proof_ready"])
+        query = begin()
+        with patch(MOCK_TOKEN, return_value=self.claim("s-admin", ["shoppers", "admins"])):
+            self.assertTrue(self.client.get("/oauth/callback?"+query).location.endswith("?trial=verified"))
+        self.assertTrue(self.client.get(BASE).json["protocol_proof_ready"])
+        self.assertEqual(self.update("protocol_activate", 2).status_code, 200)
+        live = self.client.get(BASE).json
+        self.assertEqual(live["protocol"]["scopes"]["source"], "WebUI")
+        self.assertEqual(live["protocol"]["prompt"]["value"], "login")
+        self.assertEqual(live["current_id"], "env-client")
+        self.assertNotIn(SECRET, json.dumps(live))
+        def live_auth(client, callback, **kwargs):
+            self.assertEqual(client.client_kwargs["scope"], "openid profile email")
+            self.assertEqual(kwargs["prompt"], "login")
+            return redirect("/verified")
+        with patch(MOCK_AUTH, autospec=True, side_effect=live_auth):
+            self.assertEqual(self.app.test_client().get("/login").location, "/verified")
+        # Deployment settings own their own fields. Removing them restores the verified values.
+        original = self.config | {"OIDC_CLIENT_ID": "env-client", "OIDC_CLIENT_SECRET": SECRET,
+                                  "ALLOWED_GROUPS": ("shoppers",)}
+        self.app = create_app(original | {"OIDC_SCOPE": "openid profile groups", "OIDC_PROMPT": ""})
+        self.client = self.app.test_client()
+        self.admin()
+        protocol = self.client.get(BASE).json["protocol"]
+        self.assertEqual(protocol["scopes"]["value"], ["openid", "profile", "groups"])
+        self.assertEqual(protocol["prompt"]["value"], "")
+        self.app = create_app(original)
+        self.client = self.app.test_client()
+        self.admin()
+        protocol = self.client.get(BASE).json["protocol"]
+        self.assertEqual(protocol["scopes"]["value"], ["openid", "profile", "email"])
+        self.assertEqual(protocol["prompt"]["value"], "login")
+        self.app = create_app(original | {"OIDC_USE_DEPLOYMENT_ONLY": True})
+        self.client = self.app.test_client()
+        self.admin()
+        self.assertEqual(self.client.get(BASE).json["protocol"]["scopes"]["value"], ["openid", "profile"])
+
+    def test_protocol_environment_locks_each_field_including_explicit_default(self):
+        self.app = create_app(self.config | {"OIDC_SCOPE": "openid profile groups", "OIDC_PROMPT": ""})
+        self.client = self.app.test_client()
+        self.admin()
+        protocol = self.client.get(BASE).json["protocol"]
+        self.assertEqual(protocol["scopes"]["env"], "OIDC_SCOPE")
+        self.assertEqual(protocol["prompt"]["env"], "OIDC_PROMPT")
+        self.assertEqual(protocol["scopes"]["source"], "env")
+        self.assertEqual(protocol["prompt"]["source"], "env")
+        self.assertEqual(self.update("protocol_stage", 0, changes={"prompt": "login"}).status_code, 400)
+        with self.assertRaisesRegex(RuntimeError, "OIDC_SCOPE"):
+            create_app(self.config | {"OIDC_SCOPE": ""})
+        with self.assertRaisesRegex(RuntimeError, "OIDC_PROMPT"):
+            create_app(self.config | {"OIDC_PROMPT": "none"})
+
+
+    def test_protocol_draft_invalidated_on_client_rotation(self):
+        original = self.config | {"OIDC_CLIENT_ID": "env-client", "OIDC_CLIENT_SECRET": SECRET,
+                                  "ALLOWED_GROUPS": ("shoppers",)}
+        self.app = create_app(original)
+        self.client = self.app.test_client()
+        self.admin()
+        self.assertEqual(self.update("protocol_stage", 0, changes={"prompt": "login"}).status_code, 200)
+        self.app = create_app(original | {"OIDC_CLIENT_SECRET": "rotated-fixture-secret"})
+        self.client = self.app.test_client()
+        self.admin()
+        self.assertIsNone(self.client.get(BASE).json["protocol_draft"])
+        self.assertEqual(self.update("protocol_activate", 1).status_code, 400)
+        self.assertEqual(self.client.post(BASE+"/test", json={"kind": "protocol"}, headers=self.headers).status_code, 400)
+
+
+    def test_one_protocol_environment_lock_leaves_other_setting_editable(self):
+        self.app = create_app(self.config | {"OIDC_SCOPE": "openid profile groups"})
+        self.client = self.app.test_client()
+        self.admin()
+        denied = self.update("protocol_stage", 0, changes={"scopes": ["openid", "profile"]})
+        self.assertEqual(denied.status_code, 400)
+        self.assertIn("OIDC_SCOPE", denied.json["error"])
+        valid = self.update("protocol_stage", 0, changes={"prompt": "login"})
+        self.assertEqual(valid.status_code, 200)
+        self.assertEqual(valid.json["protocol_draft"]["scopes"], ["openid", "profile", "groups"])
+        self.assertEqual(valid.json["protocol_draft"]["prompt"], "login")

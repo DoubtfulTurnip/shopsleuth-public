@@ -31,7 +31,7 @@ def required(endpoint, document):
     if endpoint == "profile_statistics":
         return document.get("enabled") is False
     if endpoint == "admin_identity_settings":
-        return document.get("action") in ("discard", "activate", "groups")
+        return document.get("action") in ("discard", "activate", "groups", "protocol_discard", "protocol_activate")
     if endpoint == "feedback_resolve":
         return document.get("status") in ("resolved", "closed")
     return False
