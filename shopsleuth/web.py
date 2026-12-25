@@ -217,15 +217,19 @@ def create_app(settings=None):
             if record.get("endpoint_draft") or "endpoint" in record["locked"]:
                 return jsonify(error="The saved URL is not approved for a connection test. Ask the deployment administrator to approve the exact origin and web egress."), 400
             return jsonify(error="Save the private service URL first, then test the saved connection."), 400
-        status = probe(provider, endpoint)
+        from .settings import saved_renderer_probe_secret
+        credential = saved_renderer_probe_secret(database, app.config["SHOPSLEUTH_SETTINGS_KEY"], provider, endpoint)
+        status = probe(provider, endpoint, credential) if credential else probe(provider, endpoint)
         if status is None:
             return jsonify(error="The saved endpoint did not respond. Check the service and the web container's network route."), 502
         if provider == "firecrawl" and status != 200:
-            return jsonify(error=f"Firecrawl responded with HTTP {status}, but is not ready. Credentials and rendering were not tested."), 502
+            return jsonify(error=f"Firecrawl responded with HTTP {status}, but is not ready. Rendering was not tested."), 502
         label = "Firecrawl readiness passed" if provider == "firecrawl" else "Browserless reachable"
-        message = f"{label} (HTTP {status}). Credentials and rendering were not tested."
+        message = f"{label} (HTTP {status}). " + ("Used the saved credential. Rendering was not tested." if credential else "No credential sent. Rendering was not tested.")
         if provider == "browserless" and status in (401, 403):
-            message = "Browserless reachable and authentication is required. The saved token was not tested."
+            message = "Browserless reachable, but the saved token was rejected. Check the token." if credential else "Browserless reachable; authentication is required. Save its URL and token to test authentication."
+            if credential:
+                return jsonify(error=message), 502
         if probe_only:
             message += " Rendering remains disabled until network isolation is verified."
         if "endpoint" in document and endpoint != record["probe_endpoint"]:

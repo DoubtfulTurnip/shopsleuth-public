@@ -145,10 +145,11 @@ def render(name, config, url, blocked, reserve):
         pool.clear()
 
 
-def probe(name, endpoint):
+def probe(name, endpoint, secret=None):
     """Return the HTTP status of a saved approved origin, or None.
 
-    A probe-only origin cannot be used by render(). No credentials, response
+    A probe-only origin cannot be used by render(). Only the credential bound
+    to the saved approved origin may be supplied by the admin route. No response
     body, redirects, retailer requests or caller-provided paths are involved.
     Firecrawl readiness uses its current health endpoint, falling back to the
     legacy readiness path only when the current endpoint is not found.
@@ -164,8 +165,9 @@ def probe(name, endpoint):
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 return None
+            auth = {"headers": {"Authorization": "Bearer " + secret}} if secret else {}
             response = pool.request("GET", endpoint + path, redirect=False, retries=False,
-                                    timeout=urllib3.Timeout(connect=min(2, remaining), read=min(2, remaining),
+                                    **auth, timeout=urllib3.Timeout(connect=min(2, remaining), read=min(2, remaining),
                                                             total=remaining),
                                     preload_content=False, decode_content=False)
             status = response.status

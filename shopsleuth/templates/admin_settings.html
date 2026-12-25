@@ -137,7 +137,7 @@
       <div class="app-limit-actions"><button type="button" class="secondary" data-save-url>Save URL only</button>
       <button type="button" class="secondary" data-probe="{{ name }}">Test connection</button></div>
       <p class="field-help">Save the URL without enabling the provider or changing other settings.</p>
-      <p data-probe-status="{{ name }}" role="status">Tests the service, not actual page rendering. No credentials or retailer requests are sent.</p>
+      <p data-probe-status="{{ name }}" role="status">Tests service health, not page rendering. Only a saved credential for the exact saved approved URL is used; no retailer requests are sent.</p>
       {% if name == 'firecrawl' %}
       <label>Firecrawl API version
         <select name="api_version"><option value="v2">v2 (current)</option><option value="v1">v1 (legacy)</option></select>

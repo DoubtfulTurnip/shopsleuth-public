@@ -181,6 +181,28 @@ class AdminSettingsTests(unittest.TestCase):
                     self.assertEqual(self.client.post("/api/admin/renderer-probe", json={"provider":"firecrawl"}, headers={"X-CSRF-Token":csrf}).status_code, 400)
                     probe.assert_not_called()
 
+    def test_renderer_probe_uses_saved_credential_only_for_its_exact_origin(self):
+        self.login(["users", "admins"])
+        one = "http://10.9.8.7:3000"
+        two = "http://10.9.8.8:3000"
+        with patch.dict("os.environ", {"SHOPSLEUTH_BROWSERLESS_PROBE_ALLOWED_URLS": one + "," + two}, clear=True):
+            self.assertEqual(self.save(0, {"browserless":{"endpoint":one,"secret":FIXTURE_TOKEN}}).status_code, 200)
+            csrf=self.client.get("/admin/settings").get_data(as_text=True).split('name="csrf-token" content="')[1].split('"')[0]
+            headers={"X-CSRF-Token":csrf}
+            with patch("shopsleuth.renderers.probe",return_value=200) as probe:
+                r=self.client.post("/api/admin/renderer-probe",json={"provider":"browserless"},headers=headers)
+                self.assertEqual(r.status_code,200)
+                self.assertNotIn(FIXTURE_TOKEN,r.get_data(as_text=True))
+                probe.assert_called_once_with("browserless",one,FIXTURE_TOKEN)
+            with patch("shopsleuth.renderers.probe",return_value=401) as probe:
+                r=self.client.post("/api/admin/renderer-probe",json={"provider":"browserless","endpoint":two},headers=headers)
+                self.assertEqual(r.status_code,200)
+                probe.assert_called_once_with("browserless",two)
+            with patch("shopsleuth.renderers.probe",return_value=401) as probe:
+                r=self.client.post("/api/admin/renderer-probe",json={"provider":"browserless"},headers=headers)
+                self.assertEqual(r.status_code,502)
+                self.assertNotIn(FIXTURE_TOKEN,r.get_data(as_text=True))
+
     def test_ordinary_group_cannot_be_bootstrapped_as_admin(self):
         with self.assertRaises(RuntimeError):
             create_app(self.config | {"OIDC_ADMIN_GROUPS": ("users",)})

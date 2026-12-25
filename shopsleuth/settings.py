@@ -253,6 +253,21 @@ def read_settings(path, key):
         return view(None, {}, editable=False)
 
 
+def saved_renderer_probe_secret(path, key, name, endpoint):
+    """Use the global credential only for its saved, still-approved origin."""
+    if name not in ("firecrawl", "browserless") or not endpoint:
+        return ""
+    try:
+        with connection(path) as db:
+            _, settings = load(db, cipher(key))
+    except SettingsUnavailable:
+        return ""
+    config = settings.get(name, {})
+    if endpoint != private_endpoints.probe_endpoint(name, config.get("endpoint")):
+        return ""
+    return secret_for(name, config)
+
+
 def update_provider(name, prior, changes):
     if not isinstance(changes, dict):
         raise InvalidSettings("Provider settings must be an object.")
