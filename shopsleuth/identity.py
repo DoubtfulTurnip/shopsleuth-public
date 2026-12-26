@@ -10,7 +10,7 @@ from cryptography.fernet import InvalidToken
 
 from .config import Config
 from .db import connection
-from .settings import InvalidSettings, RevisionConflict, SettingsUnavailable, cipher
+from .settings import InvalidSettings, RevisionConflict, SettingsUnavailable, app_policy, cipher
 
 
 def label_for(identity):
@@ -297,6 +297,7 @@ def view(path, config, owner):
     protocol_candidate = protocol_draft(config, state)
     recovery = bool(config["OIDC_RECOVERY_CLIENT_ID"] and config["OIDC_RECOVERY_CLIENT_SECRET"])
     return {"revision": revision, "editable": not client_lock or not group_lock,
+            "login_label": app_policy(path, config["SHOPSLEUTH_SETTINGS_KEY"])["login_button_text"],
             "client_lock": client_lock, "group_lock": group_lock,
             "issuer": bounds["issuer"], "callback": bounds["base_url"] + "/oauth/callback",
             "current_id": active["client_id"] if active else bounds["client_id"],

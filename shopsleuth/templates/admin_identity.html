@@ -20,28 +20,44 @@
   <div class="topbar-tools">{% include 'feedback_link.html' %}{% include 'theme_toggle.html' %}</div>
   <nav class="workspace-nav" aria-label="Workspace"><a class="button nav-action" href="{{ url_for('admin_page') }}">Back to Admin</a></nav>
 </div></header>
-<main id="main" class="shell workspace">
-  <header class="admin-intro"><h1>Users and sign-in</h1>
-    <p>Manage single sign-on and account access.</p>
+<main id="main" class="shell workspace identity-workspace">
+  <header class="admin-intro">
+    <p class="section-label">Administration</p>
+    <h1>Users and sign-in</h1>
+    <p>Connect your identity provider and choose who can access ShopSleuth.</p>
+    <nav class="identity-nav" aria-label="Identity settings">
+      <a class="button secondary" href="#oidc-title">Single sign-on</a>
+      <a class="button secondary" href="#login-appearance">Login appearance</a>
+      <a class="button secondary" href="#groups-title">Access and roles</a>
+      <a class="button secondary" href="#users">Users</a>
+    </nav>
     <p><a class="button secondary" href="/account/refresh?return=identity">Refresh my administrator access</a></p>
-    <nav class="identity-nav" aria-label="Identity settings"><a class="button secondary" href="#oidc-title">OIDC settings</a><a class="button secondary" href="#users">User directory</a></nav>
   </header>
-  <p id="identity-status" role="status" aria-live="polite"></p>
+  <p id="identity-status" class="identity-status" role="status" aria-live="polite">Loading sign-in settings.</p>
   <section class="admin-section" aria-labelledby="oidc-title">
-    <h2 id="oidc-title">OpenID Connect</h2>
-    <p>Save a draft, verify it by signing in as yourself, then activate it. Until activation, live sign-in is unchanged.</p>
+    <h2 id="oidc-title">Single sign-on (OIDC)</h2>
     <div id="oidc-panel" class="report identity-panel" hidden>
-      <h3>1. Provider and client credentials</h3>
-      <div class="identity-fields integration-settings">
-        <label for="oidc-issuer">Trusted issuer URL</label>
-        <input id="oidc-issuer" type="text" disabled aria-describedby="issuer-source">
-        <p class="field-help" id="issuer-source">Deployment trust anchor · OIDC_ISSUER. Change in .env / Compose, then redeploy. This controls where credentials and identity claims go.</p>
-        <label for="oidc-callback">Callback URL</label>
-        <input id="oidc-callback" type="text" disabled aria-describedby="callback-source">
-        <p class="field-help" id="callback-source">Derived from APP_URL. Register this URL with your provider; change APP_URL in deployment to move it.</p>
+      <div class="identity-card-heading">
+        <div><h3>Provider configuration</h3><p id="oidc-active" class="field-help"></p></div>
+        <span class="identity-chip" id="oidc-source-chip">Configured</span>
       </div>
-      <p id="oidc-active" class="field-help"></p>
-      <p id="oidc-draft" class="field-help" role="status"></p>
+      <p class="field-help">Create an OpenID Connect application with your identity provider (such as Authentik), register the callback URL, then enter the matching client credentials.</p>
+      <div class="identity-fields integration-settings">
+        <label for="oidc-issuer">Issuer URL</label>
+        <input id="oidc-issuer" type="url" disabled aria-describedby="issuer-source">
+        <p class="field-help" id="issuer-source">Managed by deployment: OIDC_ISSUER. To change the trusted provider, update .env / Compose and redeploy.</p>
+        <label for="oidc-callback">Redirect URI (callback URL)</label>
+        <div class="identity-copy-row">
+          <input id="oidc-callback" type="url" disabled aria-describedby="callback-source">
+          <button type="button" class="secondary" id="oidc-copy-callback">Copy callback URL</button>
+        </div>
+        <p class="field-help" id="callback-source">Copy this exact URL into your provider's allowed redirect URIs. It is derived from APP_URL in deployment.</p>
+        <p id="oidc-copy-status" class="field-help" role="status" aria-live="polite"></p>
+      </div>
+      <div class="identity-connection-check">
+        <button type="button" class="secondary" id="oidc-discovery-test">Test connection</button>
+        <p id="oidc-discovery-status" class="field-help" role="status" aria-live="polite">Checks the provider's public discovery and available signing keys. No credentials are sent.</p>
+      </div>
       <form id="oidc-form" class="integration-settings" autocomplete="off">
         <label for="oidc-client-id">Client ID</label>
         <input id="oidc-client-id" type="text" required maxlength="128" spellcheck="false" aria-describedby="oidc-client-source">
@@ -49,86 +65,118 @@
         <label for="oidc-secret">Client secret</label>
         <input id="oidc-secret" type="password" required minlength="8" maxlength="512" autocomplete="new-password" aria-describedby="oidc-secret-source">
         <p id="oidc-secret-source" class="field-help"></p>
-        <div class="app-limit-actions"><button type="submit">Save draft</button></div>
+        <div class="app-limit-actions"><button type="submit">Save client changes</button></div>
+        <p id="oidc-client-status" class="field-help" role="status" aria-live="polite"></p>
       </form>
-      <div id="oidc-actions" class="app-limit-actions" hidden>
-        <button type="button" id="oidc-test">Verify with provider</button>
-        <button type="button" id="oidc-activate">Activate verified draft</button>
-        <button type="button" id="oidc-discard" class="danger">Discard draft</button>
+      <div id="oidc-workflow" class="identity-workflow" hidden>
+        <p id="oidc-draft" role="status"></p>
+        <div id="oidc-actions" class="app-limit-actions" hidden>
+          <button type="button" id="oidc-test">Test sign-in</button>
+          <button type="button" id="oidc-activate">Apply verified changes</button>
+          <button type="button" id="oidc-discard" class="danger">Discard draft</button>
+        </div>
+        <p class="field-help">Live sign-in stays unchanged until the same administrator verifies and applies these changes.</p>
       </div>
+      <details class="identity-advanced" id="oidc-advanced">
+        <summary>Advanced sign-in options</summary>
+        <form class="integration-settings identity-panel" id="oidc-protocol-form" hidden>
+          <h3>Scopes and sign-in behaviour</h3>
+          <p class="field-help">OpenID and profile are required. Authentik's profile scope normally supplies groups and may supply a profile picture. Add optional scopes only if your provider needs them.</p>
+          <fieldset class="identity-scope-options">
+            <legend>Requested scopes</legend>
+            <label><input type="checkbox" checked disabled> openid (required)</label>
+            <label><input type="checkbox" checked disabled> profile (required)</label>
+            <label><input type="checkbox" id="oidc-scope-email" aria-describedby="oidc-scope-source"> email</label>
+            <label><input type="checkbox" id="oidc-scope-groups" aria-describedby="oidc-scope-source"> groups</label>
+          </fieldset>
+          <p id="oidc-scope-source" class="field-help" aria-live="polite"></p>
+          <label for="oidc-prompt">Login prompt</label>
+          <select id="oidc-prompt" aria-describedby="oidc-prompt-source"><option value="">Provider default (use existing session)</option><option value="login">Require fresh authentication</option></select>
+          <p id="oidc-prompt-source" class="field-help" aria-live="polite"></p>
+          <div class="app-limit-actions"><button type="submit" id="oidc-protocol-save">Save sign-in options</button></div>
+          <p id="oidc-protocol-status" class="field-help" role="status" aria-live="polite"></p>
+          <div id="oidc-protocol-workflow" class="identity-workflow" hidden>
+            <p id="oidc-protocol-draft" role="status"></p>
+            <div id="oidc-protocol-actions" class="app-limit-actions" hidden>
+              <button type="button" id="oidc-protocol-test">Test sign-in options</button>
+              <button type="button" id="oidc-protocol-activate">Apply verified options</button>
+              <button type="button" class="danger" id="oidc-protocol-discard">Discard options draft</button>
+            </div>
+            <p class="field-help">Testing and applying these options is separate from replacing client credentials.</p>
+          </div>
+        </form>
+      </details>
+      <details class="identity-advanced identity-deployment">
+        <summary>Discovery and recovery (deployment settings)</summary>
+        <div class="integration-settings identity-fields">
+          <label for="oidc-discovery">Discovery metadata URL</label>
+          <input id="oidc-discovery" disabled aria-describedby="discovery-source">
+          <p id="discovery-source" class="field-help">Derived from OIDC_ISSUER. Provider endpoints and signing keys come from trusted discovery.</p>
+          <label for="oidc-recovery">Recovery client ID</label>
+          <input id="oidc-recovery" disabled aria-describedby="recovery-source">
+          <p id="recovery-source" class="field-help">Deployment: OIDC_RECOVERY_CLIENT_ID.</p>
+          <label for="oidc-recovery-secret">Recovery client secret</label>
+          <input id="oidc-recovery-secret" type="password" disabled aria-describedby="recovery-secret-source">
+          <p id="recovery-secret-source" class="field-help">Deployment: OIDC_RECOVERY_CLIENT_SECRET. Never displayed.</p>
+          <label for="oidc-web-client">Allow WebUI client changes</label>
+          <input id="oidc-web-client" disabled aria-describedby="web-client-source">
+          <p id="web-client-source" class="field-help">Deployment: OIDC_ALLOW_WEB_CLIENT and valid recovery credentials.</p>
+          <label for="oidc-deployment-only">Deployment-only recovery mode</label>
+          <input id="oidc-deployment-only" disabled aria-describedby="deployment-only-source">
+          <p id="deployment-only-source" class="field-help">Deployment: OIDC_USE_DEPLOYMENT_ONLY. Use to recover sign-in if a saved configuration fails.</p>
+          <p class="field-help">S256 PKCE, signed identity tokens, verified group claims and the registered callback are mandatory. Sign-out revokes the local session.</p>
+        </div>
+      </details>
     </div>
-    <h3 id="protocol-title">2. Sign-in options</h3>
-    <p>Choose the scopes required by your provider and whether new logins request fresh authentication. A draft must be verified by the same administrator before activation; existing sign-ins are unchanged.</p>
-    <form class="report integration-settings identity-panel" id="oidc-protocol-form" hidden>
-      <h3>Requested scopes</h3>
-      <p>OpenID and profile are required. Optional scopes are sent only to the trusted provider. Group claims are still mandatory for authorized sign-ins.</p>
-      <label><input type="checkbox" checked disabled> openid (required)</label>
-      <label><input type="checkbox" checked disabled> profile (required)</label>
-      <label><input type="checkbox" id="oidc-scope-email" aria-describedby="oidc-scope-source"> email</label>
-      <label><input type="checkbox" id="oidc-scope-groups" aria-describedby="oidc-scope-source"> groups</label>
-      <p id="oidc-scope-source" class="field-help" aria-live="polite"></p>
-      <label for="oidc-prompt">Login prompt</label>
-      <select id="oidc-prompt" aria-describedby="oidc-prompt-source"><option value="">Provider default</option><option value="login">Require fresh authentication</option></select>
-      <p id="oidc-prompt-source" class="field-help" aria-live="polite"></p>
-      <div class="app-limit-actions"><button type="submit" id="oidc-protocol-save">Save protocol draft</button></div>
-      <p id="oidc-protocol-draft" role="status"></p>
-      <div id="oidc-protocol-actions" class="app-limit-actions" hidden>
-        <button type="button" id="oidc-protocol-test">Verify protocol draft</button>
-        <button type="button" id="oidc-protocol-activate">Activate protocol draft</button>
-        <button type="button" class="secondary" id="oidc-protocol-discard">Discard protocol draft</button>
+  </section>
+  <section class="admin-section" id="login-appearance" aria-labelledby="appearance-title">
+    <h2 id="appearance-title">Login appearance</h2>
+    <div class="report identity-panel">
+      <h3>Login button icon</h3>
+      <p class="field-help">This only changes the sign-in button's appearance, not the identity provider or access permissions.</p>
+      <div class="identity-login-preview" aria-label="Sign-in button preview">
+        <img id="login-icon-preview" class="login-icon-preview" alt="Current login button icon" width="28" height="28" hidden>
+        <span id="login-label-preview">Sign in</span>
       </div>
-      <p class="field-help">S256 PKCE, signed identity tokens and the application callback remain mandatory. <a href="{{ url_for('admin_page') }}#appearance-title">Edit the sign-in button label</a> in Appearance.</p>
-    </form>
-    <h3>Login button icon</h3>
-    <form id="login-icon-form" class="report integration-settings identity-panel" hidden>
-      <p id="login-icon-source" class="field-help"></p>
-      <img id="login-icon-preview" class="login-icon-preview" alt="Current login button icon" width="64" height="64" hidden>
-      <label for="login-icon-file">Upload an icon (PNG, JPEG or WebP, up to 256 KB)</label>
-      <input id="login-icon-file" type="file" accept="image/png,image/jpeg,image/webp">
-      <div class="app-limit-actions"><button type="submit">Save icon</button>
-        <button type="button" class="danger" id="login-icon-remove">Remove icon</button></div>
-      <p id="login-icon-status" role="status" aria-live="polite"></p>
-    </form>
-    <h3 id="groups-title">3. Roles and access</h3>
-    <div class="identity-fields integration-settings">
-      <label for="oidc-admin-groups">Administrator groups</label>
-      <input id="oidc-admin-groups" type="text" disabled aria-describedby="admin-groups-source">
-      <p id="admin-groups-source" class="field-help">Deployment trust anchor · OIDC_ADMIN_GROUPS. Change in .env / Compose only after verifying that a trusted administrator retains access.</p>
+      <p><a class="button secondary" href="{{ url_for('admin_page') }}#appearance-title">Edit login button text</a></p>
+      <form id="login-icon-form" class="integration-settings" hidden>
+        <p id="login-icon-source" class="field-help"></p>
+        <label for="login-icon-file">Upload an icon (PNG, JPEG or WebP, up to 256 KB)</label>
+        <input id="login-icon-file" type="file" accept="image/png,image/jpeg,image/webp">
+        <div class="app-limit-actions"><button type="submit">Save icon</button>
+          <button type="button" class="danger" id="login-icon-remove">Remove icon</button></div>
+        <p id="login-icon-status" role="status" aria-live="polite"></p>
+      </form>
     </div>
-    <div class="identity-fields integration-settings"><label for="oidc-allowed-groups">Approved member-group choices</label><input id="oidc-allowed-groups" disabled aria-describedby="allowed-groups-source"><p class="field-help" id="allowed-groups-source"></p></div>
-    <p>Narrow which deployment-approved groups may sign in as members. Changes apply on sign-in or account refresh. Administrator access is rechecked with the provider every 20 minutes without requiring sign-out. Your provider must include group membership in signed identity claims or its trusted UserInfo response.</p>
-    <form id="identity-groups" class="report integration-settings identity-panel" aria-describedby="oidc-groups-source" hidden>
-      <p id="oidc-groups-source" class="field-help"></p>
-      <div id="identity-group-options"></div>
-      <div class="app-limit-actions"><button type="submit">Save member access</button>
-      <button type="button" class="secondary" id="identity-groups-reset">Use deployment defaults</button></div>
-    </form>
-    <details class="report identity-panel identity-deployment">
-      <summary>4. Discovery and recovery (deployment settings)</summary>
-      <div class="integration-settings identity-fields">
-        <label for="oidc-discovery">Discovery metadata URL</label>
-        <input id="oidc-discovery" disabled aria-describedby="discovery-source">
-        <p id="discovery-source" class="field-help">Derived from OIDC_ISSUER. Authorization, token, user info and signing-key URLs come from trusted discovery; they cannot be redirected independently.</p>
-        <label for="oidc-recovery">Recovery client ID</label>
-        <input id="oidc-recovery" disabled aria-describedby="recovery-source">
-        <p id="recovery-source" class="field-help">Set OIDC_RECOVERY_CLIENT_ID in .env / Compose and redeploy.</p>
-        <label for="oidc-recovery-secret">Recovery client secret</label>
-        <input id="oidc-recovery-secret" type="password" disabled aria-describedby="recovery-secret-source">
-        <p id="recovery-secret-source" class="field-help">Set OIDC_RECOVERY_CLIENT_SECRET in deployment. Secret is never displayed.</p>
-        <label for="oidc-web-client">Allow WebUI client credentials</label>
-        <input id="oidc-web-client" disabled aria-describedby="web-client-source">
-        <p id="web-client-source" class="field-help">Set OIDC_ALLOW_WEB_CLIENT and valid recovery credentials in deployment.</p>
-        <label for="oidc-deployment-only">Deployment-only recovery mode</label>
-        <input id="oidc-deployment-only" disabled aria-describedby="deployment-only-source">
-        <p id="deployment-only-source" class="field-help">Set OIDC_USE_DEPLOYMENT_ONLY in deployment to bypass stored WebUI identity settings and recover sign-in.</p>
-        <label for="oidc-pkce">PKCE method</label><input id="oidc-pkce" value="S256" disabled>
-        <label for="oidc-sign-out">Sign-out</label><input id="oidc-sign-out" value="Local session revocation" disabled>
+  </section>
+  <section class="admin-section" aria-labelledby="groups-title">
+    <h2 id="groups-title">Access and roles</h2>
+    <div class="report identity-panel">
+      <p class="field-help">Users are assigned permissions from verified provider group claims. Changes apply during sign-in or account refresh.</p>
+      <div class="identity-fields integration-settings">
+        <label for="oidc-admin-groups">Administrator groups</label>
+        <input id="oidc-admin-groups" type="text" disabled aria-describedby="admin-groups-source">
+        <p id="admin-groups-source" class="field-help">Managed by deployment: OIDC_ADMIN_GROUPS. Keep at least one trusted administrator.</p>
+        <label for="oidc-allowed-groups">Approved member groups</label>
+        <input id="oidc-allowed-groups" disabled aria-describedby="allowed-groups-source">
+        <p class="field-help" id="allowed-groups-source"></p>
       </div>
-    </details>
+      <form id="identity-groups" class="integration-settings" aria-describedby="oidc-groups-source" hidden>
+        <fieldset class="identity-scope-options">
+          <legend>Allow members in these groups</legend>
+          <p id="oidc-groups-source" class="field-help"></p>
+          <div id="identity-group-options"></div>
+        </fieldset>
+        <div class="app-limit-actions"><button type="submit">Save member access</button>
+        <button type="button" class="secondary" id="identity-groups-reset">Use deployment defaults</button></div>
+        <p id="oidc-groups-status" class="field-help" role="status" aria-live="polite"></p>
+      </form>
+      <p class="field-help">Administrator access is rechecked after 20 minutes without requiring sign-out. Use Refresh my administrator access to recheck sooner.</p>
+    </div>
   </section>
   <section class="admin-section" id="users" aria-labelledby="users-title">
     <h2 id="users-title">ShopSleuth users</h2>
-    <p>Accounts appear after successful sign-in. Roles reflect the last successful sign-in or account refresh; they are not a live provider directory. Profile pictures sync when the provider supplies a supported raster picture.</p>
+    <p>Roles and matching groups reflect the last successful sign-in or account refresh. The provider remains the source of truth; this is not a live directory.</p>
     <div class="report identity-panel">
       <p id="users-status" role="status">Loading users.</p>
       <ul id="identity-users" class="identity-users"></ul>
