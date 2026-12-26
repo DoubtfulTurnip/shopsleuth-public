@@ -61,3 +61,7 @@
 #tier-list { padding-inline-start: 1.6rem; }
 #tier-list li { margin-block: .55rem; padding: .35rem; }
 #tier-list button { margin-inline-start: .5rem; min-width: 44px; min-height: 44px; }
+
+.security-unavailable { margin-top: 1rem; }
+.security-unavailable dt { margin-top: .65rem; }
+.security-unavailable dd { color: var(--muted); margin: .2rem 0 .55rem; }

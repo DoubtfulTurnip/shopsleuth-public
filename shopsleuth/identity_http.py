@@ -5,6 +5,8 @@ import sqlite3
 import time
 from urllib.parse import urlsplit
 
+import requests
+
 from authlib.integrations.flask_client.apps import FlaskOAuth2App
 from authlib.integrations.flask_client.integration import FlaskIntegration
 from flask import abort, jsonify, redirect, render_template, request, session
@@ -63,6 +65,67 @@ def account_claim(client, token, issuer):
         # With no group claim the caller denies member or administrator access.
         pass
     return claim
+
+
+
+def _secure_endpoint(value):
+    if not isinstance(value, str) or not value or len(value) > 2048 or any(ord(c) < 32 for c in value):
+        raise ValueError("Invalid provider endpoint")
+    target = urlsplit(value)
+    if target.scheme != "https" or not target.hostname or target.username is not None or target.password is not None or target.fragment:
+        raise ValueError("Invalid provider endpoint")
+    return target.hostname, target.port or 443
+
+
+def _public_json(client, url):
+    """Read bounded public metadata; never send a client secret or follow redirects."""
+    deadline = time.monotonic() + 5
+    with client.get(url, headers={"Accept": "application/json"}, timeout=(3, 3),
+                    allow_redirects=False, stream=True) as response:
+        if response.status_code != 200:
+            raise ValueError("Metadata not available")
+        raw = bytearray()
+        for part in response.iter_content(4096):
+            raw += part
+            if len(raw) > 131072 or time.monotonic() > deadline:
+                raise ValueError("Metadata too large or slow")
+    result = json.loads(raw)
+    if not isinstance(result, dict):
+        raise ValueError("Invalid metadata")
+    return result
+
+
+def discovery_check(config, options):
+    """Validate metadata from the deployment-pinned issuer, not an arbitrary URL."""
+    issuer = config["OIDC_ISSUER"]
+    approved = _secure_endpoint(issuer)
+    with requests.Session() as client:
+        client.trust_env = False
+        metadata = _public_json(client, issuer + ".well-known/openid-configuration")
+        if metadata.get("issuer") != issuer:
+            raise ValueError("Issuer mismatch")
+        for name in ("authorization_endpoint", "token_endpoint", "jwks_uri"):
+            _secure_endpoint(metadata.get(name))
+        userinfo = metadata.get("userinfo_endpoint")
+        if userinfo is not None:
+            _secure_endpoint(userinfo)
+        for field, required in (("response_types_supported", "code"), ("code_challenge_methods_supported", "S256")):
+            advertised = metadata.get(field)
+            if advertised is not None and (not isinstance(advertised, list) or required not in advertised):
+                raise ValueError("Required sign-in method is not advertised")
+        keys_checked = _secure_endpoint(metadata["jwks_uri"]) == approved
+        if keys_checked:
+            keys = _public_json(client, metadata["jwks_uri"]).get("keys")
+            if not isinstance(keys, list) or not keys or not all(isinstance(k, dict) and isinstance(k.get("kty"), str) for k in keys):
+                raise ValueError("Signing keys not available")
+    message = "Provider discovery is connected. "
+    message += "Public signing keys were found. " if keys_checked else "Signing keys will be checked during sign-in. "
+    scopes = metadata.get("scopes_supported")
+    if isinstance(scopes, list) and any(scope not in scopes for scope in options["scopes"]):
+        message += "Some requested scopes were not advertised by the provider. "
+    if metadata.get("code_challenge_methods_supported") is None:
+        message += "PKCE support will be checked during sign-in. "
+    return message + "Sign-in has not been tested."
 
 
 def trial_configuration(config, current, kind):
@@ -146,6 +209,19 @@ def register(app, path, has_admin_access):
             return jsonify(identity.directory(path, page))
         except sqlite3.Error:
             return jsonify(error="The local user directory is unavailable."), 503
+
+    @app.post("/api/admin/identity/discovery")
+    def identity_discovery():
+        if not has_admin_access():
+            abort(403)
+        if request.get_json(silent=True) != {}:
+            return jsonify(error="Use the configured issuer URL."), 400
+        try:
+            state = identity.available(path, app.config)
+            message = discovery_check(app.config, identity.protocol_values(app.config, state))
+            return jsonify(message=message)
+        except (ValueError, TypeError, OSError, requests.RequestException, sqlite3.Error):
+            return jsonify(error="Could not verify provider discovery. Check the trusted issuer URL, network access and provider configuration."), 502
 
     @app.post("/api/admin/identity/test")
     def test_identity_settings():

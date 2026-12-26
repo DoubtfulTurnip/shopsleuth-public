@@ -18,3 +18,30 @@
 .identity-deployment summary { cursor: pointer; font-weight: 600; }
 .identity-deployment[open] summary { margin-bottom: 1rem; }
 #oidc-title, #users { scroll-margin-top: 6rem; }
+
+.identity-workspace { max-width: 58rem; }
+.identity-workspace .admin-section { margin-block-start: 1.6rem; }
+.identity-workspace .identity-panel { padding: clamp(1rem, 3vw, 1.6rem); }
+.identity-card-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: .75rem; flex-wrap: wrap; }
+.identity-card-heading h3 { margin-block: 0 .25rem; }
+.identity-chip { border: 1px solid var(--line); border-radius: var(--control); padding: .3rem .65rem; color: var(--muted); font-size: .85rem; }
+.identity-copy-row { display: flex; gap: .5rem; align-items: stretch; min-width: 0; }
+.identity-copy-row input { flex: 1 1 18rem; min-width: 0; }
+.identity-copy-row button { flex: 0 0 auto; }
+.identity-connection-check { display: grid; gap: .5rem; margin-block: .45rem 1.35rem; padding-block-end: 1rem; border-bottom: 1px solid var(--line); }
+.identity-connection-check button { width: fit-content; }
+.identity-workflow { margin-top: 1rem; padding: .9rem; border: 1px solid var(--line); border-left: 3px solid var(--action); border-radius: var(--control); background: var(--surface); }
+.identity-workflow p:first-child { margin-top: 0; font-weight: 650; }
+.identity-workflow p:last-child { margin-bottom: 0; }
+.identity-advanced { border-top: 1px solid var(--line); margin-top: 1.3rem; padding-top: .9rem; }
+.identity-advanced summary { cursor: pointer; font-weight: 650; min-height: 44px; display: list-item; padding-block: .55rem; }
+.identity-advanced[open] > summary { margin-bottom: .75rem; }
+.identity-scope-options { border: 1px solid var(--line); border-radius: var(--control); padding: .65rem; min-width: 0; }
+.identity-scope-options legend { font-weight: 650; padding-inline: .25rem; }
+.identity-scope-options label { display: flex; align-items: center; gap: .45rem; min-height: 44px; overflow-wrap: anywhere; }
+.identity-login-preview { display: inline-flex; gap: .45rem; align-items: center; padding: .65rem 1rem; margin-block: .4rem; min-height: 44px; border-radius: var(--control); border: 1px solid var(--line); color: var(--ink); background: var(--surface); font-weight: 650; }
+.identity-login-preview img { margin: 0; }
+.identity-users details { grid-column: 1 / -1; color: var(--muted); }
+.identity-users summary { cursor: pointer; min-height: 36px; }
+#login-appearance, #groups-title { scroll-margin-top: 6rem; }
+@media (max-width: 36rem) { .identity-copy-row { flex-direction: column; }.identity-copy-row input { flex: initial; } .identity-copy-row button { align-self: start; } }

@@ -1,6 +1,6 @@
 # ShopSleuth identity controls
 
-Admin → Users and sign-in groups all OIDC settings into provider and client credentials, sign-in options, roles and access, and an expandable discovery and recovery section. The user directory is below these groups. Locked values remain visible in disabled fields beside their controlling deployment variable; credential secrets remain write-only.
+Admin → Users and sign-in presents one **Single sign-on** provider card with issuer URL, copyable redirect URI, client credentials and a guided save → test sign-in → apply flow. Advanced sign-in options and recovery are collapsed; login appearance, access and users have separate sections. The user directory is below these groups. Locked values remain visible in disabled fields beside their controlling deployment variable; credential secrets remain write-only.
 
 In Admin → Users and sign-in, a successful app sign-in records a safe profile label (or “App user”), local reference, member/admin role and last sign-in time. Identity provider directory permissions are not required. Accounts that have never signed in are not shown. A recorded role is historical; Authentik still owns group membership and live authorization. Email, provider subject, token and raw group claims are not exposed.
 
@@ -26,6 +26,12 @@ Under **OpenID Connect → Sign-in options**, scopes and the login prompt may be
 Save a protocol draft, verify through the same pinned issuer as the same administrator, then explicitly activate the verified draft within ten minutes. The draft uses the **currently active client** without copying its deployment credential into the draft. Group claims remain mandatory; the trial fails if the provider does not return the administrator's expected identity and groups. The provider default prompt is exercised through a forced-login trial for fresh proof. A changed client, changed deployment policy or changed protocol configuration invalidates a previous proof. Current sign-ins and accepted groups are unchanged while staging. The recovery override ignores WebUI protocol and client/group changes.
 
 The identity provider's authorization, token, user-information and signing-key endpoints come from discovery at the pinned `OIDC_ISSUER`; the UI deliberately does not accept separate arbitrary endpoints. The app callback is derived from the public `APP_URL`. The issuer, callback, deployment administrator groups, permitted member-group bounds, S256 PKCE, identity validation, recovery credentials and recovery override are deployment/security trust anchors, not runtime fields. Altering them independently could redirect client credentials, change member identity or grant administrator access. Provider logout is not a separate configurable destination: ShopSleuth revokes its own session on sign-out. The editable login button label remains under Admin → Appearance, linked directly from the identity page.
+
+## Test connection
+
+**Test connection** retrieves the public discovery document from the deployment-pinned issuer, verifies its issuer and HTTPS endpoint metadata, and checks publicly accessible signing keys if served by the same issuer origin. It sends no credentials and follows no redirects. An off-origin signing-key endpoint is not fetched automatically by this diagnostic; the real sign-in verifies signatures through the configured provider. A successful metadata check is not proof of a valid client secret, user access or callback registration. Save client changes and **Test sign-in**, then **Apply verified changes** only after the same administrator has verified. Sign-in options have their own equivalent flow. Live settings stay unchanged until application.
+
+The login appearance preview shows the effective button text and local icon. To edit the label, follow **Edit login button text** into Appearance, where environment precedence still applies.
 
 ## Renew access, sync profile and groups
 

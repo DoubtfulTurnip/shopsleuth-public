@@ -32,18 +32,27 @@ function show(data) {
   const sources = {
     admin: "WebUI", env: "OIDC_CLIENT_ID and OIDC_CLIENT_SECRET", recovery: "deployment recovery",
   };
-  get("oidc-active").textContent = "Live client: " + data.current_id + " (" + sources[data.source] + ")";
+  get("oidc-active").textContent = "Current client: " + data.current_id + " (" + sources[data.source] + ")";
+  get("oidc-source-chip").textContent = data.client_lock ? "Deployment managed" : "Client configured";
+  get("login-label-preview").textContent = data.login_label || "Sign in";
   get("oidc-recovery").value = data.recovery_id || "Not configured";
   get("oidc-recovery-secret").placeholder = data.recovery_id ? "Configured · hidden" : "Not configured";
   const lock = data.client_lock ? data.client_lock + " Redeploy after changing the environment." : null;
-  get("oidc-client-source").textContent = lock || "WebUI · Edit the client ID and supply its secret to stage a replacement.";
-  get("oidc-secret-source").textContent = lock || "WebUI · Write-only; enter the new secret to save a draft.";
+  get("oidc-client-source").textContent = lock || "Use the exact client ID from your provider. Saving changes creates a draft.";
+  get("oidc-secret-source").textContent = data.client_lock?.includes("OIDC_CLIENT_SECRET")
+    ? "Managed by OIDC_CLIENT_SECRET. The configured secret is never displayed."
+    : lock || "Current secret is hidden. Supply the matching replacement secret only when changing client credentials.";
   get("oidc-client-id").value = data.candidate_id || data.current_id;
-  get("oidc-secret").placeholder = "Configured · hidden";
-  get("oidc-draft").textContent = data.candidate_id ? "Draft: " + data.candidate_id : "No client draft";
+  get("oidc-secret").placeholder = data.client_lock ? "Configured (hidden)" : "Enter replacement secret";
+  get("oidc-draft").textContent = data.candidate_id
+    ? "Saved changes: " + data.candidate_id + (data.proof_ready ? ". Sign-in verified; apply when ready." : ". Test sign-in before applying.")
+    : "No client draft.";
+  get("oidc-workflow").hidden = !data.candidate_id;
   for (const control of get("oidc-form").elements) control.disabled = Boolean(data.client_lock);
   get("oidc-actions").hidden = !data.candidate_id;
   get("oidc-test").disabled = Boolean(data.client_lock);
+  get("oidc-test").hidden = Boolean(data.proof_ready);
+  get("oidc-activate").hidden = !data.proof_ready;
   get("oidc-discard").disabled = Boolean(data.client_lock);
   get("oidc-activate").disabled = Boolean(data.client_lock) || !data.proof_ready;
   const protocol = data.protocol;
@@ -60,15 +69,19 @@ function show(data) {
     const record = protocol[field];
     const current = Array.isArray(record.value) ? record.value.join(" ") : record.value || "Provider default";
     const message = "Live: " + current + " (" + record.source + "). ";
-    get(id).textContent = message + (record.lock ? record.lock + (record.lock === "Managed by " + record.env + "." ? " Remove " + record.env + " from .env / Compose and redeploy to edit here." : "") : "WebUI changes need verification; " + record.env + " takes priority when set.");
+    get(id).textContent = message + (record.lock ? record.lock + (record.lock === "Managed by " + record.env + "." ? " Remove " + record.env + " from deployment and redeploy to edit here." : "") : "Editable here. " + record.env + " in deployment takes priority.");
   }
   const protocolLocked = Boolean(protocol.scopes.lock && protocol.prompt.lock);
   get("oidc-protocol-save").disabled = protocolLocked;
   get("oidc-protocol-actions").hidden = !draft;
+  get("oidc-protocol-workflow").hidden = !draft;
+  if (draft) get("oidc-advanced").open = true;
   get("oidc-protocol-test").disabled = protocolLocked;
+  get("oidc-protocol-test").hidden = Boolean(data.protocol_proof_ready);
+  get("oidc-protocol-activate").hidden = !data.protocol_proof_ready;
   get("oidc-protocol-discard").disabled = protocolLocked;
   get("oidc-protocol-activate").disabled = protocolLocked || !data.protocol_proof_ready;
-  get("oidc-protocol-draft").textContent = draft ? "Draft (not live): " + draft.scopes.join(" ") + "; prompt: " + (draft.prompt || "Provider default") : "No protocol draft.";
+  get("oidc-protocol-draft").textContent = draft ? "Saved options: " + draft.scopes.join(" ") + "; prompt: " + (draft.prompt || "Provider default") + (data.protocol_proof_ready ? ". Verified; apply when ready." : ". Test before applying.") : "No protocol draft.";
   get("oidc-allowed-groups").value = data.allowed_groups.join(", ") || "None";
   get("allowed-groups-source").textContent = data.group_lock?.includes("OIDC_ALLOWED_GROUPS")
     ? "Deployment-owned · OIDC_ALLOWED_GROUPS fixes member access. Remove it and configure OIDC_ALLOWED_MEMBER_GROUPS in .env / Compose, then redeploy to manage access here."
@@ -95,18 +108,38 @@ function mutate(action, extra, message, confirmed = false) {
   const locked = action.startsWith("protocol_") ? settings.protocol.scopes.lock && settings.protocol.prompt.lock : action === "groups" ? settings.group_lock : settings.client_lock;
   if (locked) return;
   busy = true;
-  status.textContent = "Saving…";
-  const form = action === "stage" ? get("oidc-form") : action.startsWith("protocol_") ? get("oidc-protocol-form") : get("identity-groups");
+  const form = action === "groups" ? get("identity-groups") : action.startsWith("protocol_") ? get("oidc-protocol-form") : get("oidc-form");
+  const localStatus = get(action === "groups" ? "oidc-groups-status" : action.startsWith("protocol_") ? "oidc-protocol-status" : "oidc-client-status");
+  localStatus.textContent = "Saving.";
   fieldFeedback.clearForm(form);
   api(base, {revision: settings.revision, action, ...extra}, confirmed)
-    .then(data => {show(data); status.textContent = message; if (action === "stage") get("oidc-secret").value = "";})
+    .then(data => {show(data); localStatus.textContent = message; if (action === "stage") get("oidc-secret").value = "";})
     .catch(error => {
-      status.textContent = error.message;
+      localStatus.textContent = error.message;
       fieldFeedback.show(form,error.fields);
       if (action === "stage" && error.status !== 400) get("oidc-secret").value = "";
     })
     .finally(() => {busy = false;});
 }
+get("oidc-copy-callback").addEventListener("click", async () => {
+  if (!settings) return;
+  const output = get("oidc-copy-status");
+  try {
+    await navigator.clipboard.writeText(settings.callback);
+    output.textContent = "Callback URL copied.";
+  } catch {
+    output.textContent = "Could not copy automatically. Copy this URL: " + settings.callback;
+  }
+});
+get("oidc-discovery-test").addEventListener("click", async () => {
+  const button = get("oidc-discovery-test");
+  const output = get("oidc-discovery-status");
+  button.disabled = true;
+  output.textContent = "Checking provider discovery...";
+  try { output.textContent = (await api(base + "/discovery", {})).message; }
+  catch (error) { output.textContent = error.message; }
+  finally { button.disabled = false; }
+});
 get("oidc-form").addEventListener("submit", async event => {
   event.preventDefault();
   if (settings?.candidate_id && !await confirmAction("Replace saved draft?", "The previous draft and its verification will be discarded.", "Replace draft")) return;
@@ -128,7 +161,7 @@ get("oidc-test").addEventListener("click", async () => {
     const data = await api(base + "/test", {});
     window.location.assign(data.url);
   } catch (error) {
-    status.textContent = error.message;
+    get("oidc-client-status").textContent = error.message;
     busy = false;
   }
 });
@@ -148,12 +181,12 @@ get("oidc-protocol-form").addEventListener("submit", async event => {
 get("oidc-protocol-test").addEventListener("click", async () => {
   if (busy || !settings?.protocol_draft) return;
   busy = true;
-  status.textContent = "Opening the trusted provider for protocol verification.";
+  get("oidc-protocol-status").textContent = "Opening the provider to test these options.";
   try {
     const data = await api(base + "/test", {kind: "protocol"});
     window.location.assign(data.url);
   } catch (error) {
-    status.textContent = error.message;
+    get("oidc-protocol-status").textContent = error.message;
     busy = false;
   }
 });
@@ -184,13 +217,17 @@ async function users(page) {
       const name = document.createElement("strong");
       name.textContent = user.label;
       const detail = document.createElement("small");
-      detail.textContent = (user.role === "admin" ? "Admin" : user.role === "revoked" ? "No access" : "Member") + " · "
-        + new Date(user.last_seen * 1000).toLocaleString("en-NZ") + " · " + user.reference;
+      detail.textContent = (user.role === "admin" ? "Admin" : user.role === "revoked" ? "No access" : "Member") + " | "
+        + new Date(user.last_seen * 1000).toLocaleString("en-NZ");
       row.append(name, detail);
       if (user.groups) {
+        const membership = document.createElement("details");
+        const summary = document.createElement("summary");
+        summary.textContent = "Matching groups";
         const groups = document.createElement("small");
-        groups.textContent = "Matched groups: " + (user.groups.join(", ") || "None");
-        row.append(groups);
+        groups.textContent = user.groups.join(", ") || "None";
+        membership.append(summary, groups);
+        row.append(membership);
       }
       list.append(row);
     }

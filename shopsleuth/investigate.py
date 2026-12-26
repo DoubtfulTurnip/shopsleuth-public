@@ -9,7 +9,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 from bs4 import BeautifulSoup
 
-from . import domain_context, renderers, searx, research, urlscan
+from . import domain_context, renderers, searx, research, urlscan, threat_feeds
 from .classification import ordinary_product
 from .redaction import redact_credentials
 from .fetch import FetchFailure, UnsafeURL, fetch
@@ -240,16 +240,26 @@ def search(url, blocked, *, settings=None, region="NZ"):
     return results
 
 
-def investigate(url, blocked, *, settings=None, reserve=None, record_fetch=None, classify=None, research_cache=None, region="NZ"):
+def investigate(url, blocked, *, settings=None, reserve=None, record_fetch=None, classify=None, research_cache=None, region="NZ", feed_lookup=None):
     evidence = []
     gaps = [SCOPE]
     search_configured = searx.enabled(settings) or bool(provider_setting("BRAVE_SEARCH_API_KEY", settings))
     if not search_configured:
         gaps.append("Independent search is not configured.")
+    if feed_lookup is not None:
+        from .settings import KEYS
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            checks=[(name,pool.submit(feed_lookup,name,url)) for name in threat_feeds.LABELS
+                    if provider_setting(KEYS[name],settings)]
+            for name,task in checks:
+                try:
+                    evidence.append(task.result())
+                except Exception:
+                    gaps.append(threat_feeds.LABELS[name]+" was unavailable; no safety conclusion from this source.")
     if not provider_setting("WEB_RISK_API_KEY", settings) or not research.safe_public_url(url):
-        gaps.append("Threat intelligence was not checked for this URL.")
+        gaps.append("Google Web Risk was not checked for this URL.")
     try:
-        if research.safe_public_url(url):
+        if research.safe_public_url(url) and not any("verified_threat" in item.get("signals",[]) for item in evidence):
             evidence.extend(threat(url, settings=settings))
     except Exception:
         gaps.append("The threat intelligence provider is unavailable.")

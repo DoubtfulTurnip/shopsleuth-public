@@ -44,7 +44,7 @@ ShopSleuth helps you investigate a public retailer or product link before making
 | Private context | Optional source selection and notes, automatic sensitivity classification for statistics, with tap-friendly controls and an uncluttered mobile-first interface. |
 | Personal profiles | Per-account provider credentials and opt-out controls for community statistics. |
 | Flexible deployment | OIDC sign-in, responsive dark/light themes, a durable job queue and separate web/worker services. |
-| Administration | Configurable provider tiers, connection diagnostics, identity controls, app limits, health, feedback and optional notifications. |
+| Administration | Configurable provider tiers, dedicated security and reputation controls, connection diagnostics, identity, app limits, health and optional notifications. |
 
 Reports work without AI. The optional AI provider interprets cited findings and inconsistencies in bounded plain language, never assigns a safety or reputation verdict or chooses arbitrary URLs to fetch. Search results are leads only, not verified claims. A reputation score summarizes published ratings from at least two distinct sources with apparent duplicate aggregates excluded; it is not a probability of safety. Conflicting ratings lower confidence. An exact threat match overrides buying advice. HTTPS, DNS, domain age, history sightings and absence of a threat match alone grant no positive reputation score. Published prices and stock are not confirmed at checkout. Price savings exclude shipping and taxes; compare condition, quantity, seller and returns.
 

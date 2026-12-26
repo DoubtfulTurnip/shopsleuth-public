@@ -8,7 +8,7 @@ from .config import Config
 from .policy import release
 from .db import claim, finish, initialise, reserve_render, worker_checkin, record_fetch
 from .investigate import investigate
-from .settings import worker_settings, evidence_scope
+from .settings import worker_settings, evidence_scope, SHARED_ONLY, KEYS
 from .redaction import redact_credentials
 from . import notifications, shares
 
@@ -59,6 +59,10 @@ def run():
                     nonlocal community_eligible
                     community_eligible = value is True
                 options["classify"] = classify
+            if any(settings.get(KEYS[name]) for name in SHARED_ONLY):
+                from .threat_feeds import lookup
+                options["feed_lookup"] = lambda name, target: lookup(
+                    path, Config.SHOPSLEUTH_SETTINGS_KEY, name, settings[KEYS[name]], target)
             if settings.get("fetch_tools"):
                 options["reserve"] = lambda limit: reserve_render(path, limit)
             report = redact_credentials(investigate(url, Config.BLOCKED_SUFFIXES, **options), settings)
