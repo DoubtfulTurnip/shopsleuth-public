@@ -5,7 +5,7 @@ import re
 import time
 
 from .db import connection
-from .settings import (KEYS, InvalidSettings, RevisionConflict, SettingsUnavailable,
+from .settings import (KEYS, SHARED_ONLY, InvalidSettings, RevisionConflict, SettingsUnavailable,
                        cipher, load, is_enabled, secret_for)
 from cryptography.fernet import InvalidToken
 
@@ -32,7 +32,7 @@ def view(db, box, owner, app_secret):
             "providers": {name: {"personal": bool(keys.get(name)),
                                  "global_configured": bool(secret_for(name, settings.get(name, {}))),
                                  "enabled": is_enabled(name, settings.get(name, {}))}
-                          for name in KEYS}}
+                          for name in KEYS if name not in SHARED_ONLY}}
 
 
 def read_profile(path, key, owner, app_secret):
@@ -44,7 +44,7 @@ def save_profile(path, key, owner, app_secret, document):
     if (not isinstance(document, dict) or set(document) != {"revision", "keys"}
             or type(document["revision"]) is not int
             or not isinstance(document["keys"], dict) or not document["keys"]
-            or not set(document["keys"]) <= set(KEYS)):
+            or not set(document["keys"]) <= (set(KEYS) - set(SHARED_ONLY))):
         raise InvalidSettings("Submit a revision and valid provider credential changes.")
     for name, value in document["keys"].items():
         if value is not None and (not isinstance(value, str) or not re.fullmatch(r"[!-~]{8,512}", value)):

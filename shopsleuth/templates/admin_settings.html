@@ -36,6 +36,7 @@
         <div class="admin-nav-group"><span>Workspace</span>
           <a href="#appearance-title" data-section-link="appearance-title">Appearance</a>
           <a href="#search-tools" data-section-link="search-tools">Search &amp; AI</a>
+          <a href="#security-reputation" data-section-link="security-reputation">Security &amp; reputation</a>
         </div>
         <div class="admin-nav-group"><span>Fetch tiers</span>
           <a href="#retailer-tools" data-section-link="retailer-tools">Retailer fetch tools</a>
@@ -65,11 +66,19 @@
         <p id="appearance-status" role="status" aria-live="polite"></p>
       </form>
     </section>
-    <section class="admin-section" aria-labelledby="search-tools" data-admin-section="search-tools">
-    <h2 id="search-tools" tabindex="-1">Search and analysis</h2>
+    {% for section_id, section_title, providers in [
+      ('search-tools', 'Search and analysis', [('searxng', 'Local search (SearXNG)'), ('brave', 'Brave Search'), ('openrouter', 'OpenRouter'), ('openai', 'OpenAI (direct)'), ('groq', 'Groq (direct)'), ('ollama', 'Ollama (local)')]),
+      ('security-reputation', 'Security & reputation', [('web_risk', 'Google Web Risk'), ('urlscan', 'urlscan.io (public history)'), ('phishtank', 'PhishTank (local phishing feed)'), ('urlhaus', 'URLhaus (local malware feed)'), ('dns_context', 'Public DNS context'), ('rdap_context', 'Domain registration (RDAP)')])
+    ] %}
+    <section class="admin-section" aria-labelledby="{{ section_id }}" data-admin-section="{{ section_id }}">
+    <h2 id="{{ section_id }}" tabindex="-1">{{ section_title }}</h2>
+    {% if section_id == 'security-reputation' %}
+    <p>Choose which sources check for known risks and public website information. Open a card to save its key, enable it and test the connection. A source with no known match is not proof that a shop is safe.</p>
+    <p class="field-help">PhishTank and URLhaus download public lists and compare links locally; no shopper's link is submitted. urlscan only checks public host history. Google Web Risk checks the eligible public URL with Google.</p>
+    {% endif %}
     <div class="provider-grid">
-    {% for name, title in [('searxng', 'Local search (SearXNG)'), ('brave', 'Brave Search'), ('web_risk', 'Google Web Risk'), ('urlscan', 'urlscan.io (public history)'), ('dns_context', 'Public DNS context'), ('rdap_context', 'Domain registration (RDAP)'), ('openrouter', 'OpenRouter'), ('openai', 'OpenAI (direct)'), ('groq', 'Groq (direct)'), ('ollama', 'Ollama (local)')] %}
-    <details class="report provider-card" hidden>
+    {% for name, title in providers %}
+    <details class="report provider-card"{% if name == 'urlscan' %} open{% endif %} hidden>
       <summary><span>{{ title }}</span><span class="provider-state" aria-label="Provider status"></span></summary>
       <form method="post" action="{{ url_for('admin_settings') }}" autocomplete="off" class="integration-settings" data-provider="{{ name }}" hidden>
       <p class="provider-status"></p>
@@ -90,10 +99,13 @@
       <p>Requires an approved local Ollama endpoint. Enabling Ollama switches off other AI providers without deleting their saved configuration.</p>
       {% else %}
       <label>Replace credential
-        <input name="secret" type="password" minlength="8" maxlength="512" pattern="[!-~]{8,512}" autocomplete="new-password" spellcheck="false">
+        <input name="secret" type="password" minlength="8" {% if name in ('phishtank', 'urlhaus') %}maxlength="256" pattern="[A-Za-z0-9_\-]{8,256}"{% else %}maxlength="512" pattern="[!-~]{8,512}"{% endif %} autocomplete="new-password" spellcheck="false">
       </label>
       <p>Leave blank to keep the existing credential. It is never displayed.</p>
-      {% if name == 'urlscan' %}<p>Looks up recent public sightings for the shop hostname only. Does not submit URLs for scanning or determine whether a shop is safe. Check your plan terms and quota before enabling.</p>{% endif %}
+      {% if name == 'urlscan' %}<p>Looks up recent public sightings for the shop hostname only. Does not submit URLs for scanning or determine whether a shop is safe. Check <a href="https://urlscan.io/docs/search/" target="_blank" rel="noopener noreferrer">the provider’s documentation</a> and plan quota before enabling.</p>
+      {% elif name == 'web_risk' %}<p>Checks eligible public URLs against Google's known-threat lists. Does not verify a retailer's reputation. Check provider quota and pricing before enabling.</p>
+      {% elif name == 'phishtank' %}<p>Download and locally index verified online phishing links at most hourly. Uses the shared application key; no personal key or shopper URL is used. <a href="https://phishtank.org/developer_info.php" target="_blank" rel="noopener noreferrer">Get an application key</a> and review <a href="https://phishtank.org/terms.php" target="_blank" rel="noopener noreferrer">terms</a>.</p>
+      {% elif name == 'urlhaus' %}<p>Download the recent community malware list and locally index active links at most hourly. Use a shared abuse.ch Auth-Key. The free community API is subject to fair use; commercial use may require a subscription. <a href="https://urlhaus.abuse.ch/api/" target="_blank" rel="noopener noreferrer">API documentation and key</a>.</p>{% endif %}
 
       {% endif %}
       {% if name == 'openrouter' %}
@@ -140,10 +152,24 @@
       <div class="app-limit-actions">
         <button type="button" class="secondary" data-provider-probe="{{ name }}">Test connection</button>
       </div>
-      <p class="field-help" data-provider-probe-status role="status" aria-live="polite">Tests your saved settings. No AI analysis is run and no personal information is sent.{% if name in ('brave', 'web_risk', 'urlscan') %} A test may count toward your provider allowance.{% endif %}</p>
+      <p class="field-help" data-provider-probe-status role="status" aria-live="polite">Tests your saved settings. No AI analysis is run and no personal information is sent.{% if name in ('brave', 'web_risk', 'urlscan', 'phishtank', 'urlhaus') %} A test may count toward your provider allowance.{% endif %}</p>
     </details>
     {% endfor %}
-    </div></section>
+    </div>
+    {% if section_id == 'security-reputation' %}
+    <section class="report security-unavailable" aria-labelledby="other-security-sources">
+      <h3 id="other-security-sources">Other reviewed services — not connected</h3>
+      <p>These services are not silently enabled or used by ShopSleuth.</p>
+      <dl>
+        <dt><strong>CheckPhish</strong></dt><dd>Its documented API creates an active scan. Sending a shopper's link requires a reviewed plan, visibility settings and explicit consent; no scan is submitted.</dd>
+        <dt><strong>VirusTotal</strong></dt><dd>Lookup and submission services may share indicators with its community, and public API terms restrict commercial use. Not automatically used.</dd>
+        <dt><strong>AbuseIPDB, IPinfo, GreyNoise, Censys, BinaryEdge and related network intelligence</strong></dt><dd>IP or hosting reputation is not a reliable merchant or product rating. Not scored as shop legitimacy.</dd>
+        <dt><strong>NZBN business register</strong></dt><dd>Requires an approved subscription key and exact registered business/domain verification. Not connected yet; domain registration is not business verification.</dd>
+      </dl>
+    </section>
+    {% endif %}
+    </section>
+    {% endfor %}
     <section class="admin-section" aria-labelledby="retailer-tools" data-admin-section="retailer-tools">
     <h2 id="retailer-tools" tabindex="-1">Retailer fetch tools</h2>
     <p>Direct fetch always runs first. These optional tools render public product pages that loaded successfully but did not include product details. ShopSleuth does not retry blocked or rate-limited pages through a rendering service. Reorder optional rendering tiers below. Deployment-owned priorities stay locked.</p>

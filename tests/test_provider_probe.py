@@ -65,6 +65,32 @@ class ProviderProbeTests(unittest.TestCase):
         with patch.dict(os.environ,{"URLSCAN_API_KEY":""}):
             self.assertFalse(settings.read_settings(self.path,self.key)["providers"]["urlscan"]["active"])
 
+    @patch("shopsleuth.threat_feeds.download")
+    def test_shared_feeds_default_off_admin_key_only_and_current_probe(self, download):
+        from shopsleuth import profile
+        from test_threat_feeds import PHISH, MALWARE
+        for name,env,data in (("phishtank","PHISHTANK_APP_KEY",PHISH),("urlhaus","URLHAUS_AUTH_KEY",MALWARE)):
+            self.assertFalse(settings.read_settings(self.path,self.key)["providers"][name]["active"])
+            self.save(name,{"secret":KEY,"enabled":True})
+            self.assertEqual(settings.worker_settings(self.path,self.key)[1][env],KEY)
+            state=settings.read_settings(self.path,self.key)["providers"][name]
+            self.assertTrue(state["active"])
+            self.assertNotIn(KEY,str(state))
+            self.assertNotIn(name,profile.read_profile(self.path,self.key,"fixture","session-key")["providers"])
+            with self.assertRaises(settings.InvalidSettings):
+                profile.save_profile(self.path,self.key,"fixture","session-key",{"revision":0,"keys":{name:KEY}})
+            from shopsleuth import threat_feeds
+            download.return_value=threat_feeds.parse(name,data)
+            message=provider_probe.probe(self.path,self.key,name)
+            self.assertIn("no website was scanned",message)
+            download.assert_called_with(name,KEY,preview=True)
+            self.assertEqual(threat_feeds.snapshot(self.path,self.key,name,KEY)[0],b"".join(sorted(download.return_value)))
+            with patch.dict(os.environ,{env:""}):
+                self.assertFalse(settings.read_settings(self.path,self.key)["providers"][name]["active"])
+            self.save(name,{"enabled":False})
+            with db.connection(self.path) as con:
+                self.assertIsNone(con.execute("SELECT 1 FROM threat_feed_cache WHERE provider=?",(name,)).fetchone())
+
     @patch("shopsleuth.provider_probe.provider_json")
     def test_missing_or_env_blank_key_never_requests(self, request):
         with self.assertRaises(provider_probe.ProbeConfiguration):

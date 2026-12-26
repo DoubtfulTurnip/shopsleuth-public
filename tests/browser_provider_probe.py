@@ -1,4 +1,4 @@
-"""Local browser fixture for all ten Search and analysis connection tests."""
+"""Local browser fixture for all twelve Search and analysis connection tests."""
 import json
 import os
 import sys
@@ -27,9 +27,20 @@ def exercise(browser, base, width):
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.goto(base + "/admin/settings#search-tools")
+    page.get_by_role("link",name="Security & reputation").click()
+    expect(page.get_by_role("heading",name="Security & reputation")).to_be_visible()
+    expect(page.get_by_role("heading",name="Other reviewed services — not connected")).to_be_visible()
+    expect(page.get_by_text("CheckPhish",exact=True)).to_be_visible()
+    expect(page.get_by_text("VirusTotal",exact=True)).to_be_visible()
+    urlscan=page.locator("details:has(form[data-provider='urlscan'])")
+    expect(urlscan.get_by_label("Replace credential")).to_be_visible()
+    expect(urlscan.get_by_role("button",name="Test connection")).to_be_visible()
     for name in PROVIDERS:
+        security = name in ("web_risk","urlscan","phishtank","urlhaus","dns_context","rdap_context")
+        page.get_by_role("link",name="Security & reputation" if security else "Search & AI").click()
         card = page.locator(f"details:has(form[data-provider='{name}'])")
-        card.locator("summary").click()
+        if not card.evaluate("(el) => el.open"):
+            card.locator("summary").click()
         button = card.get_by_role("button",name="Test connection")
         expect(button).to_be_visible()
         if name in QUOTA:
@@ -77,6 +88,6 @@ if __name__ == "__main__":
                     exercise(browser,f"https://127.0.0.1:{server.server_port}",width)
                 assert probe.call_count == len(PROVIDERS)*2, probe.call_count
                 assert renderer_probe.call_count == 4, renderer_probe.call_count
-                print("All ten provider-test controls and both local renderers verified at 390px and 1440px.")
+                print("All twelve provider-test controls and both local renderers verified at 390px and 1440px.")
         finally:
             server.shutdown()

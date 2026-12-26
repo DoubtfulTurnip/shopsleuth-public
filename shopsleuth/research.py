@@ -434,8 +434,10 @@ def assessment(evidence,p,reviews,offers=None,possible=None,listings=None,region
     if any("verified_threat" in row.get("signals",[]) for row in evidence):
         website={"score":None,"label":"Dangerous link","confidence":"High","sources":0,
                  "detail":"A threat intelligence provider reported this exact link. Avoid opening or paying."}
+    from .threat_feeds import LABELS
+    safety_sources={"Google Web Risk",*LABELS.values()}
     website["safety"]="Known threat reported" if website["label"]=="Dangerous link" else (
-        "No known threat reported by the source checked" if any(row.get("source")=="Google Web Risk" for row in evidence) else "Known-dangerous-link check unavailable")
+        "No known threat reported by the source checked" if any(row.get("source") in safety_sources for row in evidence) else "Known-dangerous-link check unavailable")
     product_rating=_rating(reviews,"product")
     if not p:
         product_rating["detail"]="No single identifiable product listing was confirmed."
@@ -462,7 +464,7 @@ def assessment(evidence,p,reviews,offers=None,possible=None,listings=None,region
     return {"website":website,"product":product_rating,"offers":offers or [],"possible_matches":possible or [],
             "reviews":reviews,"warnings":warnings,"listings":listings or [],"region":region,"region_name":regions.REGIONS[region],"coverage":{"reputation_sources":website["sources"],"product_review_sources":product_rating["sources"],
                         "product_identified":bool(p),
-                        "threat_check":any(row.get("source")=="Google Web Risk" for row in evidence),
+                        "threat_check":any(row.get("source") in safety_sources for row in evidence),
                         "website_read":any(row.get("source","").startswith("Retailer website") for row in evidence),
                         "registration_check":any(row.get("source")=="Domain registration (RDAP)" for row in evidence),
                         "public_history":any(row.get("source")=="urlscan.io public sightings" for row in evidence)},

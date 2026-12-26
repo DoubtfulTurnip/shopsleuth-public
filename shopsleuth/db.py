@@ -25,6 +25,10 @@ CREATE TABLE IF NOT EXISTS evidence_cache (
 );
 CREATE TABLE IF NOT EXISTS job_region (job_id TEXT PRIMARY KEY, region TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS research_refresh (job_id TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS threat_feed_cache (
+    provider TEXT PRIMARY KEY, scope TEXT NOT NULL, attempted INTEGER NOT NULL,
+    checked INTEGER, payload BLOB
+);
 CREATE TABLE IF NOT EXISTS research_cache (
     cache_key TEXT PRIMARY KEY, result TEXT NOT NULL, expires INTEGER NOT NULL
 );

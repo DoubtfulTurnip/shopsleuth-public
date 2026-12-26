@@ -16,6 +16,8 @@ KEYS = {
     "brave": "BRAVE_SEARCH_API_KEY",
     "web_risk": "WEB_RISK_API_KEY",
     "urlscan": "URLSCAN_API_KEY",
+    "phishtank": "PHISHTANK_APP_KEY",
+    "urlhaus": "URLHAUS_AUTH_KEY",
     "openrouter": "OPENROUTER_API_KEY",
     "openai": "OPENAI_API_KEY",
     "groq": "GROQ_API_KEY",
@@ -23,6 +25,8 @@ KEYS = {
     "browserless": "SHOPSLEUTH_BROWSERLESS_TOKEN",
     "browserless_cloud": "SHOPSLEUTH_BROWSERLESS_CLOUD_TOKEN",
 }
+SHARED_ONLY = ("phishtank", "urlhaus")
+FEED_KEY_PATTERN = r"[A-Za-z0-9_-]{8,256}"
 KEYLESS_CONTEXT = ("dns_context", "rdap_context")
 PROVIDER_NAMES = ("searxng", "ollama", *KEYS, *KEYLESS_CONTEXT)
 AI_PROVIDERS = {"ollama", "openrouter", "openai", "groq"}
@@ -182,10 +186,11 @@ def load(database, box):
 
 
 def secret_for(name, config, overrides=None):
-    if overrides and name in overrides:
+    if overrides and name in overrides and name not in SHARED_ONLY:
         return overrides[name]
     def parse(raw):
-        return raw if re.fullmatch(r"[!-~]{8,512}", raw) else ""
+        pattern = FEED_KEY_PATTERN if name in SHARED_ONLY else r"[!-~]{8,512}"
+        return raw if isinstance(raw,str) and re.fullmatch(pattern,raw) else ""
     return resolve(name, "secret", config, "", parse)[0]
 
 
@@ -468,6 +473,8 @@ def save_settings(path, key, document):
             for name, changes in updates.items():
                 try:
                     settings[name] = update_provider(name, settings.get(name, {}), changes)
+                    if name in SHARED_ONLY and (changes.get("enabled") is False or changes.get("clear_secret") or "secret" in changes):
+                        db.execute("DELETE FROM threat_feed_cache WHERE provider=?", (name,))
                 except InvalidSettings as error:
                     error.provider = name
                     raise
