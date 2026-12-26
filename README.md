@@ -29,7 +29,7 @@ ShopSleuth helps you investigate a public retailer or product link before making
 
 ### How it works
 
-1. **Paste a link.** Enter a public retailer or product URL and choose your shopping country or worldwide, optionally adding where you found it and private notes. Sensitivity is classified automatically for statistics.
+1. **Paste a link.** Enter a public retailer or product URL and let the shopping country be detected automatically, choose a country or select worldwide, optionally adding where you found it and private notes. Sensitivity is classified automatically for statistics.
 2. **Gather evidence.** The background worker can retrieve the retailer's public page and query enabled independent sources.
 3. **Research the product.** When a public page identifies a barcode or model number, search by those identifiers and the shop domain, then check a bounded set of relevant public pages.
 4. **Review the report.** See separate shop and product reputation cards, a price comparison, possible shared-model products and a short practical next step. Expand detailed sources and limitations only when needed.
@@ -48,7 +48,7 @@ ShopSleuth helps you investigate a public retailer or product link before making
 
 Reports work without AI. The optional AI provider interprets cited findings and inconsistencies in bounded plain language, never assigns a safety or reputation verdict or chooses arbitrary URLs to fetch. Search results are leads only, not verified claims. A reputation score summarizes published ratings from at least two distinct sources with apparent duplicate aggregates excluded; it is not a probability of safety. Conflicting ratings lower confidence. An exact threat match overrides buying advice. HTTPS, DNS, domain age, history sightings and absence of a threat match alone grant no positive reputation score. Published prices and stock are not confirmed at checkout. Price savings exclude shipping and taxes; compare condition, quantity, seller and returns.
 
-The reference cache excludes personal keys, private notes, private/signed URLs, query-bearing links, uncertain/sensitive categories, raw search snippets, AI outputs and credentialed search data. Turning off community participation also bypasses shared research. It retains no owner identity or submitted raw URL as the cache key. Country selection is explicit (worldwide by default) and applied to search/cache scope, not GPS. Seller country and delivery are separate self-reported listing facts; currency or domain suffix alone does not establish location. A fresh check bypasses any saved references and recent completed report reuse.
+The reference cache excludes personal keys, private notes, private/signed URLs, query-bearing links, uncertain/sensitive categories, raw search snippets, AI outputs and credentialed search data. Turning off community participation also bypasses shared research. It retains no owner identity or submitted raw URL as the cache key. Shopping country is detected automatically by default from the fetched listing's published seller country, local currency and common country domain. Conflicting or unavailable clues fall back to worldwide; users may override the estimate. The resolved market scopes search and the reference cache; no user location is inferred. Seller country and delivery are separate self-reported facts. Currency and domain hints never confirm seller or stock location, manufacturing origin or delivery. A fresh check bypasses any saved references and recent completed report reuse.
 
 ## Quick start
 

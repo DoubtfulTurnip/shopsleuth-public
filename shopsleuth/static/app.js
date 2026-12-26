@@ -47,8 +47,21 @@ function safeEvidenceLink(parent, text, url) {
 function regionalListings(parent, shopping) {
   const section = append(parent, "section", "", "shopping-list");
   append(section, "h3", "Alternative listings by country");
-  append(section, "p", shopping.region === "WORLD" ? "Worldwide search. Choose a shopping country to separate local results." :
-        "Shopping in " + shopping.region_name + ". Seller location must be published on the page; currency and domain names alone do not tell us where the seller is.");
+  const marketMessages = {
+    seller: "Shopping country detected from the seller's listed country: ",
+    currency_domain: "Shopping country estimated from the listed currency and website: ",
+    currency: "Shopping country estimated from the listed currency: ",
+    domain: "Shopping country estimated from the website's country domain: "
+  };
+  const worldwideMessage = shopping.region_source === "conflict" ?
+    "The listing gives conflicting country clues. Searching worldwide instead." :
+    shopping.region_source === "unknown" ?
+      "Not enough information to estimate a shopping country. Searching worldwide instead." :
+      "Worldwide search. Choose a shopping country to separate local results.";
+  append(section, "p", shopping.region === "WORLD" ? worldwideMessage :
+      ((marketMessages[shopping.region_source] || "Shopping in ") + shopping.region_name + "."));
+  if (shopping.seller_country) append(section, "p", "The submitted listing's seller reports " + shopping.seller_country + ".");
+  append(section, "small", "A shopping country is not proof of stock, product origin or delivery. Alternative seller countries are shown only when listed by the seller.");
   const groups = shopping.region === "WORLD" ? [["worldwide","Worldwide sellers"],["unknown","Seller country not confirmed"]] :
     [["local","In " + shopping.region_name],["worldwide","Other countries"],["unknown","Seller country not confirmed"]];
   for (const [key,title] of groups) {
@@ -256,7 +269,7 @@ form?.addEventListener("submit", async event => {
   if (scans.length) payload.active_scans = scans;
   for (const control of scanControls) control.disabled = true;
   if (refreshNext) { payload.refresh = true; refreshNext = false; }
-  if (country?.value && country.value !== "WORLD") payload.region = country.value;
+  if (country?.value) payload.region = country.value;
   const selectedSource = form.elements.source.value;
   if (selectedSource) payload.source = selectedSource;
   if (notes.value.trim()) payload.notes = notes.value;

@@ -55,12 +55,13 @@
           <div class="market-choice">
             <label for="shopping-region">Shopping country</label>
             <select name="region" id="shopping-region" aria-describedby="region-help">
-              <option value="WORLD"{% if default_region == "WORLD" %} selected{% endif %}>Worldwide / choose a country</option>
-              {% for code, label in regions.items() if code != "WORLD" %}
+              <option value="AUTO"{% if default_region == "AUTO" %} selected{% endif %}>Detect automatically</option>
+              <option value="WORLD"{% if default_region == "WORLD" %} selected{% endif %}>Worldwide / no local preference</option>
+              {% for code, label in regions.items() if code not in ("WORLD", "AUTO") %}
               <option value="{{ code }}"{% if code == default_region %} selected{% endif %}>{{ label }}</option>
               {% endfor %}
             </select>
-            <p class="field-help" id="region-help">Choose where you want to buy. We separate sellers in that country from overseas and unknown locations. We do not use your location.</p>
+            <p class="field-help" id="region-help">We estimate the shopping country from the product listing. Choose a different country to override it, or select worldwide. We never use your location.</p>
           </div>
           {% if active_scan_options %}
           <details class="check-context">
