@@ -10,6 +10,8 @@
   <script src="{{ url_for('static', filename='field-source.js') }}" defer></script>
   <script src="{{ url_for('static', filename='form-validation.js') }}" defer></script>
   <script src="{{ url_for('static', filename='notifications.js') }}" defer></script>
+<link rel="stylesheet" href="{{ url_for('static', filename='admin-nav.css') }}">
+<script src="{{ url_for('static', filename='admin-nav.js') }}" defer></script>
 </head>
 <body>
 <a class="skip-link" href="#main">Skip to content</a>
@@ -18,8 +20,12 @@
 
 <nav class="workspace-nav" aria-label="Workspace"><a class="button nav-action" href="{{ url_for('admin_page') }}">Back to Admin</a></nav>
 </div></header>
-<main id="main" class="shell workspace">
+<main id="main" class="shell workspace admin-workspace">
 <header class="admin-intro"><h1>Notifications</h1><p>Optional operational alerts for failed investigations, missing evidence and new user feedback. Notifications contain no customer data; repeated alerts are limited to once per category and channel every 30 minutes.</p></header>
+<div class="admin-layout">
+{% set admin_page_key = 'notifications' %}
+{% include 'admin_navigation.html' %}
+<div class="admin-content">
 <p id="notification-status" role="status" aria-live="polite">Loading settings.</p>
 {% for channel,title in [('gotify','Gotify'),('apprise','Apprise'),('smtp','Email (SMTP)')] %}
 <section class="admin-section" aria-labelledby="{{ channel }}-title">
@@ -44,4 +50,5 @@
 </form>
 </section>
 {% endfor %}
+  </div></div>
 </main></body></html>

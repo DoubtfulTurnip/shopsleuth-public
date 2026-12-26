@@ -26,29 +26,14 @@
       <nav class="workspace-nav" aria-label="Workspace"><a class="button nav-action" href="{{ url_for('index') }}">Back to link checker</a></nav>
     </div>
   </header>
-  <main class="shell workspace" id="main">
+  <main class="shell workspace admin-workspace" id="main">
     <section class="admin-intro" aria-labelledby="admin-title">
       <h1 id="admin-title">Admin settings</h1>
-      <p>Manage the tools ShopSleuth can use in new investigations. Enabling an external provider may incur charges.</p>
+      <p>Choose a settings section to manage ShopSleuth. Enabling an external provider may incur charges.</p>
     </section>
     <div class="admin-layout">
-      <nav class="admin-section-nav" aria-label="Settings sections">
-        <div class="admin-nav-group"><span>Workspace</span>
-          <a href="#appearance-title" data-section-link="appearance-title">Appearance</a>
-          <a href="#search-tools" data-section-link="search-tools">Search &amp; AI</a>
-          <a href="#security-reputation" data-section-link="security-reputation">Security &amp; reputation</a>
-        </div>
-        <div class="admin-nav-group"><span>Fetch tiers</span>
-          <a href="#retailer-tools" data-section-link="retailer-tools">Retailer fetch tools</a>
-          <a href="#fetch-health" data-section-link="fetch-health">Fetch diagnostics</a>
-        </div>
-        <div class="admin-nav-group"><span>Administration</span>
-          <a href="#deployment-title" data-section-link="deployment-title">Deployment controls</a>
-          <a href="{{ url_for('admin_identity') }}">Users and sign-in</a>
-          <a href="{{ url_for('admin_notifications') }}">Notifications</a>
-          <a href="{{ url_for('feedback_admin') }}">Feedback reports</a>
-        </div>
-      </nav>
+      {% set admin_page_key = 'settings' %}
+      {% include 'admin_navigation.html' %}
       <div class="admin-content">
     <p id="settings-status" role="status" aria-live="polite">Loading settings.</p>
     <section class="admin-section" aria-labelledby="appearance-title" data-admin-section="appearance-title">
@@ -73,12 +58,17 @@
     <section class="admin-section" aria-labelledby="{{ section_id }}" data-admin-section="{{ section_id }}">
     <h2 id="{{ section_id }}" tabindex="-1">{{ section_title }}</h2>
     {% if section_id == 'security-reputation' %}
-    <p>Choose which sources check for known risks and public website information. Open a card to save its key, enable it and test the connection. A source with no known match is not proof that a shop is safe.</p>
+    <p>Choose which services check for known risks or provide website information. Open a provider to configure or test it. A source with no known match is not proof that a shop is safe.</p>
     <p class="field-help">PhishTank and URLhaus download public lists and compare links locally; no shopper's link is submitted. The urlscan history card only checks public host history. Active scanners are separate opt-in checks. Google Web Risk checks the eligible public URL with Google.</p>
     {% endif %}
-    <div class="provider-grid">
+    <div class="provider-grid admin-provider-list">
     {% for name, title in providers %}
-    <details class="report provider-card"{% if name == 'urlscan' %} open{% endif %} hidden>
+    {% if name in ('searxng', 'openrouter', 'web_risk', 'urlscan_private', 'phishtank', 'dns_context') %}
+    <h3 class="provider-group-title">
+      {{ {'searxng': 'Search providers', 'openrouter': 'AI providers', 'web_risk': 'Website reputation checks', 'urlscan_private': 'Opt-in active scans', 'phishtank': 'Local threat feeds', 'dns_context': 'Domain information'}[name] }}
+    </h3>
+    {% endif %}
+    <details class="report provider-card" hidden>
       <summary><span>{{ title }}</span><span class="provider-state" aria-label="Provider status"></span></summary>
       <form method="post" action="{{ url_for('admin_settings') }}" autocomplete="off" class="integration-settings" data-provider="{{ name }}" hidden>
       <p class="provider-status"></p>
