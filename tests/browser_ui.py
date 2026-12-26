@@ -48,7 +48,7 @@ REPORT["shopping"]={
 }
 
 
-def exercise(browser, base, width, height, output):
+def exercise(browser, base, width, height, output, database):
     context = browser.new_context(ignore_https_errors=True, viewport={"width": width, "height": height})
     page = context.new_page()
     failures = []
@@ -418,6 +418,9 @@ def exercise(browser, base, width, height, output):
     expect(fetch_tools).to_have_attribute("aria-current", "location")
     page.go_forward()
     expect(deployment).to_have_attribute("aria-current", "location")
+    # Simulate a fresh heartbeat from the fixture worker just before health
+    # checks. The earlier browser exercises may outlast the stale threshold.
+    worker_checkin(database, "b" * 40)
     page.reload()
     expect(deployment).to_have_attribute("aria-current", "location")
     health = page.locator("#health-details")
@@ -715,7 +718,7 @@ if __name__ == "__main__":
             with sync_playwright() as p:
                 browser = p.chromium.launch(channel="msedge")
                 for viewport in [(390, 844), (1440, 900)]:
-                    exercise(browser, f"https://127.0.0.1:{server.server_port}", *viewport, output)
+                    exercise(browser, f"https://127.0.0.1:{server.server_port}", *viewport, output, database)
                 member_preview(browser, f"https://127.0.0.1:{server.server_port}", output)
         finally:
             server.shutdown()
