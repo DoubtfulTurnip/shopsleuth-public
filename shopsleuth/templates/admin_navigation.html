@@ -1,0 +1,31 @@
+{# Persistent settings navigation for every administration page. #}
+{% set current_page_labels = {'settings': 'Appearance', 'identity': 'Users and sign-in', 'notifications': 'Notifications', 'feedback': 'Feedback reports'} %}
+<aside class="admin-sidebar">
+  <details class="admin-menu" open>
+    <summary class="admin-menu-toggle"><span>Settings menu</span><strong data-admin-current>{{ current_page_labels[admin_page_key] }}</strong></summary>
+    <nav class="admin-section-nav" aria-label="Settings sections">
+      <div class="admin-nav-group">
+        <h2 class="admin-nav-label">General</h2>
+        <a href="{{ ('#' if admin_page_key == 'settings' else url_for('admin_page') ~ '#') ~ 'appearance-title' }}"{% if admin_page_key == 'settings' %} data-section-link="appearance-title"{% endif %}>Appearance</a>
+      </div>
+      <div class="admin-nav-group">
+        <h2 class="admin-nav-label">Research tools</h2>
+        {% for hash, label in [('search-tools', 'Search & AI'), ('retailer-tools', 'Retailer fetch tools'), ('security-reputation', 'Security & reputation')] %}
+        <a href="{{ ('#' if admin_page_key == 'settings' else url_for('admin_page') ~ '#') ~ hash }}"{% if admin_page_key == 'settings' %} data-section-link="{{ hash }}"{% endif %}>{{ label }}</a>
+        {% endfor %}
+      </div>
+      <div class="admin-nav-group">
+        <h2 class="admin-nav-label">Administration</h2>
+        {% for key, endpoint in [('identity', 'admin_identity'), ('notifications', 'admin_notifications'), ('feedback', 'feedback_admin')] %}
+        <a href="{{ url_for(endpoint) }}"{% if admin_page_key == key %} aria-current="page"{% endif %}>{{ current_page_labels[key] }}</a>
+        {% endfor %}
+      </div>
+      <div class="admin-nav-group">
+        <h2 class="admin-nav-label">Operations</h2>
+        {% for hash, label in [('fetch-health', 'Fetch diagnostics'), ('deployment-title', 'Deployment controls')] %}
+        <a href="{{ ('#' if admin_page_key == 'settings' else url_for('admin_page') ~ '#') ~ hash }}"{% if admin_page_key == 'settings' %} data-section-link="{{ hash }}"{% endif %}>{{ label }}</a>
+        {% endfor %}
+      </div>
+    </nav>
+  </details>
+</aside>
