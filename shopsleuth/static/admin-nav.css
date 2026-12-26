@@ -76,6 +76,7 @@
 }
 .admin-content .admin-section h2 { scroll-margin-block-start: 4.5rem; }
 @media (max-width: 51.999rem) {
+  html:has(.admin-workspace) { scroll-padding-block-start: 4rem; }
   .admin-content :is(input, select, button, a, summary, [tabindex]) { scroll-margin-block-start: 4.5rem; }
 }
 .admin-content .provider-grid { grid-template-columns: minmax(0, 1fr); gap: .65rem; }
