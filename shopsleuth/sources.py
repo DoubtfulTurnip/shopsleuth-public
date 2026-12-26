@@ -18,6 +18,14 @@ from .fetch import normalise
 from .settings import CLOUD_AI_FIELDS, KEYS, valid_model_field
 
 
+class ProviderHTTPError(ValueError):
+    """An upstream HTTP status only; never carry its response body, URL or headers."""
+
+    def __init__(self, status):
+        self.status = status
+        super().__init__("Provider query failed.")
+
+
 def provider_json(url, *, params=None, headers=None, body=None, deadline=7, maximum=1024 * 1024, pending_status=None):
     method = "POST" if body is not None else "GET"
     expires = time.monotonic() + deadline + 3
@@ -31,7 +39,7 @@ def provider_json(url, *, params=None, headers=None, body=None, deadline=7, maxi
             if pending_status is not None and response.status_code == pending_status:
                 return None
             if response.status_code != 200:
-                raise ValueError("Provider query failed.")
+                raise ProviderHTTPError(response.status_code)
             if response.headers.get("Content-Encoding", "identity").strip().lower() != "identity":
                 raise ValueError("Provider returned unsupported content encoding.")
             content = bytearray()
