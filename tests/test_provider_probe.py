@@ -65,6 +65,24 @@ class ProviderProbeTests(unittest.TestCase):
         with patch.dict(os.environ,{"URLSCAN_API_KEY":""}):
             self.assertFalse(settings.read_settings(self.path,self.key)["providers"]["urlscan"]["active"])
 
+    @patch("shopsleuth.urlscan.provider_json")
+    def test_urlscan_rejection_is_actionable_and_redacted(self, request):
+        from shopsleuth.sources import ProviderHTTPError
+        self.save("urlscan", {"secret": KEY})
+        for status, expected, error in (
+            (400, "copied the API key", provider_probe.ProbeConfiguration),
+            (401, "permissions", provider_probe.ProbeConfiguration),
+            (403, "permissions", provider_probe.ProbeConfiguration),
+            (429, "request limit", provider_probe.ProbeUnavailable),
+            (503, "temporarily unavailable", provider_probe.ProbeUnavailable),
+        ):
+            with self.subTest(status=status):
+                request.side_effect = ProviderHTTPError(status)
+                with self.assertRaisesRegex(error, expected) as caught:
+                    provider_probe.probe(self.path, self.key, "urlscan")
+                self.assertNotIn(KEY, str(caught.exception))
+                self.assertNotIn("body", request.call_args.kwargs)
+
     @patch("shopsleuth.threat_feeds.download")
     def test_shared_feeds_default_off_admin_key_only_and_current_probe(self, download):
         from shopsleuth import profile
@@ -145,6 +163,14 @@ class ProviderProbeTests(unittest.TestCase):
             probe.assert_not_called()
             self.assertEqual(client.post(route,json={"provider":"brave","confirmed":True},headers=headers).status_code,200)
             probe.assert_called_once_with(self.path,self.key,"brave")
+            probe.side_effect = provider_probe.ProbeConfiguration("urlscan.io rejected the test request.")
+            failed = client.post(route, json={"provider":"urlscan","confirmed":True}, headers=headers)
+            self.assertEqual(failed.status_code, 400)
+            self.assertIn("rejected the test request", failed.json["error"])
+            probe.side_effect = provider_probe.ProbeUnavailable("urlscan.io has reached its request limit.", 429)
+            limited = client.post(route, json={"provider":"urlscan","confirmed":True}, headers=headers)
+            self.assertEqual(limited.status_code, 429)
+            self.assertIn("request limit", limited.json["error"])
             probe.side_effect = ValueError(KEY)
             failed = client.post(route,json={"provider":"openai"},headers=headers)
             self.assertEqual(failed.status_code,502)

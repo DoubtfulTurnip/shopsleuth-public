@@ -379,7 +379,7 @@ def create_app(settings=None):
     def admin_provider_test():
         if not has_admin_access():
             abort(403)
-        from .provider_probe import PROVIDERS, QUOTA, ProbeConfiguration, probe
+        from .provider_probe import PROVIDERS, QUOTA, ProbeConfiguration, ProbeUnavailable, probe
         body = request.get_json(silent=True)
         if (not isinstance(body, dict) or set(body) not in ({"provider"}, {"provider", "confirmed"})
                 or body["provider"] not in PROVIDERS):
@@ -391,6 +391,8 @@ def create_app(settings=None):
             return jsonify(message=probe(database, app.config["SHOPSLEUTH_SETTINGS_KEY"], name))
         except ProbeConfiguration as exc:
             return jsonify(error=str(exc)), 400
+        except ProbeUnavailable as exc:
+            return jsonify(error=str(exc)), exc.status
         except (SettingsUnavailable, sqlite3.Error):
             return jsonify(error="Encrypted settings are unavailable."), 503
         except Exception:
