@@ -1,6 +1,6 @@
 # Image delivery and Dockge updates
 
-The default Compose file pulls both web and worker from the same published image at `ghcr.io/doubtfulturnip/shopsleuth-public`. The image is AMD64. GitHub Actions uses the pinned shared GHCR workflow on app changes to main or explicit runs on main. Trusted SemVer tags promote the verified main build digest rather than building a second image; see [versioning](versioning.md). Regular PRs run tests and advisory checks without publishing images. Docker-build inputs get a read-only build check. No additional dependency bot is needed.
+The default Compose file pulls both web and worker from the same published image at `ghcr.io/doubtfulturnip/shopsleuth-public`. The source repository is `DoubtfulTurnip/shopsleuth`; the published package intentionally retains its existing `shopsleuth-public` name so upgrades and pinned rollbacks remain compatible. The image is AMD64. GitHub Actions uses the pinned shared GHCR workflow on app changes to main or explicit runs on main. Trusted SemVer tags promote the verified main build digest rather than building a second image; see [versioning](versioning.md). Regular PRs run tests and advisory checks without publishing images. Docker-build inputs get a read-only build check. No additional dependency bot is needed.
 
 ## Deploy from GHCR
 

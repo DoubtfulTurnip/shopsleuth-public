@@ -11,6 +11,8 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='feedback.css') }}">
   <script src="{{ url_for('static', filename='confirm.js') }}" defer></script>
   <script src="{{ url_for('static', filename='feedback.js') }}" defer></script>
+{% if admin %}<link rel="stylesheet" href="{{ url_for('static', filename='admin-nav.css') }}">
+<script src="{{ url_for('static', filename='admin-nav.js') }}" defer></script>{% endif %}
 </head>
 <body>
 <a class="skip-link" href="#main">Skip to content</a>
@@ -21,10 +23,11 @@
     {% if not admin and is_admin %}<a class="button nav-action" href="{{ url_for('feedback_admin') }}">Admin reports</a>{% endif %}
   </nav>
 </div></header>
-<main id="main" class="shell workspace">
+<main id="main" class="shell workspace{% if admin %} admin-workspace{% endif %}">
   <header class="admin-intro"><h1>{{ 'Bug and feature reports' if admin else 'Feedback' }}</h1>
     <p>{{ 'Review reports from signed-in users and record the outcome.' if admin else 'Tell us what is not working or what we could improve. Only you and the administrators can see your reports.' }}</p>
   </header>
+  {% if admin %}<div class="admin-layout">{% set admin_page_key = 'feedback' %}{% include 'admin_navigation.html' %}<div class="admin-content">{% endif %}
   {% if not admin %}
   <section class="report feedback-form" aria-labelledby="feedback-title">
     <h2 id="feedback-title">Send feedback</h2>
@@ -75,6 +78,7 @@
       {% if more %}<a class="button secondary" href="{{ url_for(route_name, filter=selected, order=order, page=page+1) }}">Next</a>{% endif %}
     </nav>
   </section>
+  {% if admin %}</div></div>{% endif %}
 </main>
 </body>
 </html>

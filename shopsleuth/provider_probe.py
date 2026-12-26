@@ -1,7 +1,7 @@
 """Explicit administrator-only health checks. No inference or user evidence."""
 from . import domain_context, searx, settings
 from .db import connection
-from .sources import provider_json
+from .sources import ProviderHTTPError, provider_json
 
 PROVIDERS = ("searxng", "brave", "web_risk", "urlscan", "phishtank", "urlhaus", "checkphish", "urlscan_private", "dns_context", "rdap_context", "openrouter", "openai", "groq", "ollama")
 QUOTA = ("brave", "web_risk", "urlscan", "phishtank", "urlhaus", "checkphish", "urlscan_private")
@@ -13,6 +13,31 @@ METADATA = {"openai": "https://api.openai.com/v1/models", "groq": "https://api.g
 
 class ProbeConfiguration(ValueError):
     """Only fixed operator-facing messages may be propagated."""
+
+
+class ProbeUnavailable(RuntimeError):
+    """A fixed diagnostic for a temporarily unavailable upstream service."""
+
+    def __init__(self, message, status=503):
+        super().__init__(message)
+        self.status = status
+
+
+def _test_urlscan(operation):
+    # Never relay provider error text or credentials. The request is a fixed
+    # fixture or a credential-only quota lookup, not a shopper URL or scan.
+    try:
+        operation()
+    except ProviderHTTPError as exc:
+        if exc.status == 400:
+            raise ProbeConfiguration("urlscan.io rejected the test request. The saved key may have the wrong format. Check that you copied the API key (not a password) from urlscan.io Settings & API, then save it again.") from None
+        if exc.status in (401, 403):
+            raise ProbeConfiguration("urlscan.io did not accept the saved API key or its permissions. Check that the key is active and has the required access.") from None
+        if exc.status == 429:
+            raise ProbeUnavailable("urlscan.io has reached its request limit. Check your account quota and try again later.", 429) from None
+        if 500 <= exc.status <= 599:
+            raise ProbeUnavailable("urlscan.io is temporarily unavailable. Try again later.") from None
+        raise
 
 
 def _model_message(data, model, label):
@@ -73,11 +98,11 @@ def probe(path, storage_key, name):
         return "Web Risk is connected. A test safety lookup worked. This may count toward your provider allowance."
     if name == "urlscan":
         from .urlscan import sightings
-        sightings(FIXTURE_DOMAIN,key)
+        _test_urlscan(lambda: sightings(FIXTURE_DOMAIN, key))
         return "urlscan.io is connected. A public history lookup worked. No website was scanned."
     if name == "urlscan_private":
         from .active_scans import private_quota
-        private_quota(key)
+        _test_urlscan(lambda: private_quota(key))
         return "urlscan.io is connected and your account provides private scans. No website was scanned."
     if name == "checkphish":
         from .active_scans import run_scan

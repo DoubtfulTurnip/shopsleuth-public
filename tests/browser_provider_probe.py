@@ -20,6 +20,14 @@ SID = "u" * 43
 CSRF = "fixture-csrf"
 
 
+
+def reveal_admin_menu(page):
+    menu = page.locator(".admin-menu")
+    if not menu.evaluate("(el) => el.open"):
+        menu.locator("summary").click()
+    expect(menu.locator("nav")).to_be_visible()
+
+
 def exercise(browser, base, width):
     context = browser.new_context(ignore_https_errors=True, viewport={"width": width, "height":900})
     context.add_cookies([{"name":"__Host-shopsleuth", "value":SID,"url":base,"secure":True,"httpOnly":True,"sameSite":"Lax"}])
@@ -27,13 +35,18 @@ def exercise(browser, base, width):
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.goto(base + "/admin/settings#search-tools")
+    reveal_admin_menu(page)
     page.get_by_role("link",name="Security & reputation").click()
     expect(page.get_by_role("heading",name="Security & reputation")).to_be_visible()
     expect(page.get_by_role("heading",name="Other reviewed services — not connected")).to_be_visible()
     expect(page.get_by_text("CheckPhish (active scan)",exact=True)).to_be_visible()
     expect(page.get_by_text("VirusTotal",exact=True)).to_be_visible()
     urlscan=page.locator("details:has(form[data-provider='urlscan'])")
+    urlscan.locator("summary").click()
     expect(urlscan.get_by_label("Replace credential")).to_be_visible()
+    cards = page.locator('[data-admin-section="security-reputation"] .provider-card')
+    assert cards.first.bounding_box()["x"] == cards.nth(1).bounding_box()["x"]
+    assert cards.nth(1).bounding_box()["y"] > cards.first.bounding_box()["y"]
     expect(urlscan.get_by_role("button",name="Test connection")).to_be_visible()
     feed=page.locator("details:has(form[data-provider='phishtank'])")
     feed.locator("summary").click()
@@ -68,6 +81,7 @@ def exercise(browser, base, width):
     scan.locator("summary").click()
     for name in PROVIDERS:
         security = name in ("web_risk","urlscan","phishtank","urlhaus","checkphish","urlscan_private","dns_context","rdap_context")
+        reveal_admin_menu(page)
         page.get_by_role("link",name="Security & reputation" if security else "Search & AI").click()
         card = page.locator(f"details:has(form[data-provider='{name}'])")
         if not card.evaluate("(el) => el.open"):
@@ -84,6 +98,7 @@ def exercise(browser, base, width):
             page.get_by_role("button",name="Run test").click()
         expect(card.locator("[data-provider-probe-status]")).to_have_text("Provider is connected. A test request worked.")
         card.locator("summary").click()
+    reveal_admin_menu(page)
     page.get_by_role("link", name="Retailer fetch tools").click()
     for name, label in (("firecrawl", "Firecrawl"), ("browserless", "Browserless")):
         card = page.locator(f"details:has(form[data-provider='{name}'])")

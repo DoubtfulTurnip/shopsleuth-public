@@ -183,6 +183,18 @@ class SourceTests(unittest.TestCase):
             self.assertFalse(session.request.call_args.kwargs["allow_redirects"])
             self.assertTrue(session.request.call_args.kwargs["stream"])
 
+    def test_provider_http_error_retains_only_status(self):
+        response = MagicMock(status_code=400)
+        response.__enter__.return_value = response
+        response.raw.read1.side_effect = AssertionError("Error body must not be read")
+        with patch.object(sources.requests, "Session") as factory:
+            factory.return_value.__enter__.return_value.request.return_value = response
+            with self.assertRaises(sources.ProviderHTTPError) as caught:
+                sources.provider_json("https://provider.example/", headers={"API-Key": "fixture-secret"})
+        self.assertEqual(caught.exception.status, 400)
+        self.assertNotIn("fixture-secret", str(caught.exception))
+        response.raw.read1.assert_not_called()
+
     def test_provider_json_parses_bounded_stream(self):
         response = MagicMock(status_code=200, headers={"Content-Type": "application/json"})
         response.__enter__.return_value = response

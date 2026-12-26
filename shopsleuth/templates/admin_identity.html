@@ -12,6 +12,8 @@
   <script src="{{ url_for('static', filename='confirm.js') }}" defer></script>
   <script src="{{ url_for('static', filename='form-validation.js') }}" defer></script>
   <script src="{{ url_for('static', filename='identity.js') }}" defer></script>
+<link rel="stylesheet" href="{{ url_for('static', filename='admin-nav.css') }}">
+<script src="{{ url_for('static', filename='admin-nav.js') }}" defer></script>
 </head>
 <body>
 <a class="skip-link" href="#main">Skip to content</a>
@@ -20,19 +22,24 @@
   <div class="topbar-tools">{% include 'feedback_link.html' %}{% include 'theme_toggle.html' %}</div>
   <nav class="workspace-nav" aria-label="Workspace"><a class="button nav-action" href="{{ url_for('admin_page') }}">Back to Admin</a></nav>
 </div></header>
-<main id="main" class="shell workspace identity-workspace">
+<main id="main" class="shell workspace identity-workspace admin-workspace">
   <header class="admin-intro">
     <p class="section-label">Administration</p>
     <h1>Users and sign-in</h1>
     <p>Connect your identity provider and choose who can access ShopSleuth.</p>
+  </header>
+  <div class="admin-layout">
+    {% set admin_page_key = 'identity' %}
+    {% include 'admin_navigation.html' %}
+    <div class="admin-content">
     <nav class="identity-nav" aria-label="Identity settings">
       <a class="button secondary" href="#oidc-title">Single sign-on</a>
       <a class="button secondary" href="#login-appearance">Login appearance</a>
       <a class="button secondary" href="#groups-title">Access and roles</a>
       <a class="button secondary" href="#users">Users</a>
     </nav>
-    <p><a class="button secondary" href="/account/refresh?return=identity">Refresh my administrator access</a></p>
-  </header>
+    <p class="identity-refresh"><a class="button secondary" href="/account/refresh?return=identity">Refresh my administrator access</a></p>
+
   <p id="identity-status" class="identity-status" role="status" aria-live="polite">Loading sign-in settings.</p>
   <section class="admin-section" aria-labelledby="oidc-title">
     <h2 id="oidc-title">Single sign-on (OIDC)</h2>
@@ -186,6 +193,7 @@
       </div>
     </div>
   </section>
+  </div></div>
 </main>
 </body>
 </html>

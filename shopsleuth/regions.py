@@ -1,4 +1,5 @@
-"""Country-only shopping market; no GPS, address or inferred user location."""
+"""Country-only shopping market inferred from a listing, never from the user."""
+from urllib.parse import urlsplit
 REGIONS = {
     'AF': 'Afghanistan',
     'AX': 'Åland Islands',
@@ -250,9 +251,57 @@ REGIONS = {
     'YE': 'Yemen',
     'ZM': 'Zambia',
     'ZW': 'Zimbabwe',
+    'AUTO': 'Automatically detect from the listing',
     'WORLD': 'Worldwide / no local preference',
 }
-DEFAULT_REGION = "WORLD"
+DEFAULT_REGION = "AUTO"
+# Domain-to-market fallback, following GiftGoblin's currency inference
+# approach. Only common retail country domains, not globally marketed
+# suffixes such as .io, .ai, .me, .tv or .co.
+DOMAIN_MARKETS = {
+    "nz":"NZ", "au":"AU", "uk":"GB", "ca":"CA", "de":"DE",
+    "fr":"FR", "it":"IT", "es":"ES", "nl":"NL", "be":"BE",
+    "at":"AT", "pt":"PT", "ie":"IE", "fi":"FI", "pl":"PL",
+    "jp":"JP", "sg":"SG", "in":"IN", "za":"ZA", "ch":"CH",
+    "se":"SE", "no":"NO", "dk":"DK", "br":"BR", "ae":"AE",
+    "mx":"MX", "hk":"HK", "kr":"KR", "us":"US", "cn":"CN",
+    "tw":"TW", "my":"MY", "id":"ID", "th":"TH", "ph":"PH",
+    "vn":"VN", "cl":"CL", "ar":"AR", "gr":"GR", "cz":"CZ",
+}
+# Currency can signal the intended market, not seller/stock location.
+# Omit broadly shared USD, EUR and other ambiguous currencies.
+CURRENCY_MARKETS = {
+    "NZD":"NZ", "AUD":"AU", "GBP":"GB", "CAD":"CA", "JPY":"JP",
+    "SGD":"SG", "INR":"IN", "ZAR":"ZA", "SEK":"SE", "NOK":"NO",
+    "DKK":"DK", "BRL":"BR", "AED":"AE", "MXN":"MX", "HKD":"HK",
+    "KRW":"KR", "CNY":"CN", "TWD":"TW", "MYR":"MY", "IDR":"ID",
+    "THB":"TH", "PHP":"PH", "VND":"VN", "CLP":"CL", "ARS":"AR",
+    "CZK":"CZ", "PLN":"PL",
+}
+
+
+def resolve(preference, product, listing_url):
+    """Resolve a shopping market; provenance is intentionally separate
+    from actual seller country. Only pass a positively fetched listing URL."""
+    if preference != "AUTO":
+        return preference, "selected"
+    product = product or {}
+    seller = country_code(product.get("seller_country"))
+    if seller:
+        return seller, "seller"
+    currency = CURRENCY_MARKETS.get(product.get("currency"), "")
+    host = (urlsplit(listing_url).hostname or "") if listing_url else ""
+    domain = DOMAIN_MARKETS.get(host.rstrip(".").rsplit(".", 1)[-1], "") if "." in host else ""
+    if currency and domain:
+        if currency == domain:
+            return domain, "currency_domain"
+        return "WORLD", "conflict"
+    if currency:
+        return currency, "currency"
+    if domain:
+        return domain, "domain"
+    return "WORLD", "unknown"
+
 
 
 def country_code(value):
@@ -266,9 +315,9 @@ def country_code(value):
     aliases={"UK":"GB","USA":"US","United States of America":"US","Korea, Republic of":"KR"}
     if value in aliases:
         return aliases[value]
-    if value.upper() in REGIONS and value.upper()!="WORLD":
+    if value.upper() in REGIONS and value.upper() not in ("WORLD","AUTO"):
         return value.upper()
-    return next((code for code,label in REGIONS.items() if code!="WORLD" and value.casefold()==label.casefold()),"")
+    return next((code for code,label in REGIONS.items() if code not in ("WORLD","AUTO") and value.casefold()==label.casefold()),"")
 
 
 def group(region,seller):

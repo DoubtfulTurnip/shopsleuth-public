@@ -48,7 +48,15 @@ REPORT["shopping"]={
 }
 
 
-def exercise(browser, base, width, height, output):
+
+def reveal_admin_menu(page):
+    menu = page.locator(".admin-menu")
+    if not menu.evaluate("(el) => el.open"):
+        menu.locator("summary").click()
+    expect(menu.locator("nav")).to_be_visible()
+
+
+def exercise(browser, base, width, height, output, database):
     context = browser.new_context(ignore_https_errors=True, viewport={"width": width, "height": height})
     page = context.new_page()
     failures = []
@@ -158,7 +166,7 @@ def exercise(browser, base, width, height, output):
     assert action_rect["height"] >= 44 and field_rect["height"] >= 44
     field.fill(URL)
     region=page.get_by_label("Shopping country")
-    expect(region).to_have_value("WORLD")
+    expect(region).to_have_value("AUTO")
     region.select_option("NZ")
     posted = []
     def post_job(route):
@@ -206,9 +214,23 @@ def exercise(browser, base, width, height, output):
     assert page.evaluate("document.documentElement.scrollWidth === window.innerWidth")
     if output:
         page.screenshot(path=str(output / f"report-{width}.png"), full_page=True)
-    region.select_option("WORLD")
+    region.select_option("AUTO")
     page.unroute("**/api/jobs", post_job)
-    page.route("**/api/jobs", lambda route: route.fulfill(status=401))
+    page.unroute("**/api/jobs/local-preview")
+    def post_auto(route):
+        assert route.request.post_data_json == {"url": URL, "region":"AUTO"}
+        route.fulfill(status=202, json={"id": "local-auto"})
+    page.route("**/api/jobs", post_auto)
+    auto_report = {**REPORT, "shopping": {**REPORT["shopping"], "region_source":"currency_domain"}}
+    page.route("**/api/jobs/local-auto", lambda route: route.fulfill(json={"status": "done", "report": auto_report}))
+    action.click()
+    expect(page.get_by_text("Shopping country estimated from the listed currency and website: New Zealand.")).to_be_visible()
+    region.select_option("WORLD")
+    page.unroute("**/api/jobs", post_auto)
+    def post_worldwide(route):
+        assert route.request.post_data_json == {"url": URL, "region":"WORLD"}
+        route.fulfill(status=401)
+    page.route("**/api/jobs", post_worldwide)
     action.click()
     expect(page.get_by_role("status")).to_contain_text("Your session expired")
     expect(field).to_have_value(URL)
@@ -249,12 +271,12 @@ def exercise(browser, base, width, height, output):
     page.route("**/api/jobs", optional_submission)
     action.click()
     expect(page.get_by_role("status")).to_contain_text("Your session expired")
-    assert selected == [{"url": URL, "source": "instagram", "notes": "Synthetic notes"}]
+    assert selected == [{"url": URL, "region": "WORLD", "source": "instagram", "notes": "Synthetic notes"}]
     unspecified_source.locator("..").click()
     notes.fill("")
     action.click()
     expect(page.get_by_role("status")).to_contain_text("Your session expired")
-    assert selected[-1] == {"url": URL}
+    assert selected[-1] == {"url": URL, "region": "WORLD"}
     assert page.evaluate("document.documentElement.scrollWidth === window.innerWidth")
     if output:
         page.screenshot(path=str(output / f"optional-{width}.png"), full_page=True)
@@ -290,6 +312,7 @@ def exercise(browser, base, width, height, output):
     page.get_by_role("button", name="Send feedback").click()
     expect(page.get_by_role("heading", name="Synthetic feedback " + str(width))).to_be_visible()
     page.goto(base + "/admin/reports")
+    expect(page.locator('.admin-section-nav [aria-current="page"]')).to_have_text("Feedback reports")
     item = page.locator("article").filter(has_text="Synthetic feedback " + str(width))
     item.get_by_label("Status", exact=True).select_option("resolved")
     item.get_by_label("Resolution (visible to reporter)").fill("Resolved in fixture.")
@@ -298,6 +321,7 @@ def exercise(browser, base, width, height, output):
     expect(item.locator(".feedback-badge").filter(has_text="Resolved")).to_be_visible()
     assert page.evaluate("document.documentElement.scrollWidth === window.innerWidth")
     page.goto(base + "/admin/notifications")
+    expect(page.locator('.admin-section-nav [aria-current="page"]')).to_have_text("Notifications")
     panel = page.locator('form[data-channel="smtp"]')
     expect(panel.get_by_label("SMTP host and port")).to_be_enabled()
     expect(panel.locator('[data-source="endpoint"] .source-badge')).to_be_visible()
@@ -310,16 +334,33 @@ def exercise(browser, base, width, height, output):
     page.goto(base + "/admin/settings")
     expect(page.get_by_role("heading", name="Admin settings", exact=True)).to_be_visible()
     expect(page.get_by_role("link", name="Feedback", exact=True)).to_be_visible()
-    settings_nav = page.get_by_role("navigation", name="Settings sections")
-    appearance = settings_nav.get_by_role("link", name="Appearance")
-    fetch_tools = settings_nav.get_by_role("link", name="Retailer fetch tools")
-    deployment = settings_nav.get_by_role("link", name="Deployment controls")
+    settings_nav = page.locator(".admin-section-nav")
+    appearance = settings_nav.locator('[data-section-link="appearance-title"]')
+    fetch_tools = settings_nav.locator('[data-section-link="retailer-tools"]')
+    deployment = settings_nav.locator('[data-section-link="deployment-title"]')
+    menu = page.locator(".admin-menu")
+    if width < 832:
+        expect(menu.locator("summary")).to_be_visible()
+        expect(menu).not_to_have_attribute("open", "")
+        menu.locator("summary").focus()
+        page.keyboard.press("Enter")
+        expect(menu).to_have_attribute("open", "")
+        page.keyboard.press("Escape")
+        expect(menu).not_to_have_attribute("open", "")
+        expect(menu.locator("summary")).to_be_focused()
+    else:
+        expect(menu).to_have_attribute("open", "")
+        assert settings_nav.bounding_box()["x"] < page.locator(".admin-content").bounding_box()["x"]
+    reveal_admin_menu(page)
     expect(appearance).to_have_attribute("aria-current", "location")
     expect(page.locator("#retailer-tools")).to_be_hidden()
     fetch_tools.focus()
     fetch_tools.press("Enter")
     expect(page.locator("#retailer-tools")).to_be_focused()
     expect(fetch_tools).to_have_attribute("aria-current", "location")
+    expect(menu.locator("[data-admin-current]")).to_have_text("Retailer fetch tools")
+    if width < 832:
+        expect(menu).not_to_have_attribute("open", "")
     expect(page.locator("#appearance-title")).to_be_hidden()
     firecrawl = page.locator("details:has(form[data-provider='firecrawl'])")
     expect(firecrawl.get_by_label("Service URL")).to_be_enabled()
@@ -349,8 +390,10 @@ def exercise(browser, base, width, height, output):
     firecrawl.get_by_label("Service URL").fill(endpoint)
     page.reload()
     expect(firecrawl.get_by_label("Service URL")).to_have_value(endpoint)
+    reveal_admin_menu(page)
     page.get_by_role("link", name="Fetch diagnostics").click()
     expect(page.locator("#fetch-health")).to_be_visible()
+    reveal_admin_menu(page)
     page.get_by_role("link", name="Retailer fetch tools").click()
     expect(page.get_by_role("button", name="Save tier order")).to_be_visible()
     page.get_by_role("button", name="Move Firecrawl down").click()
@@ -398,17 +441,22 @@ def exercise(browser, base, width, height, output):
             expect(cloud.locator("#ownership-browserless_cloud-endpoint")).to_contain_text("SHOPSLEUTH_BROWSERLESS_CLOUD_URL")
     # Preserve the preceding navigation-history assertions after reloads.
     page.reload()
+    reveal_admin_menu(page)
     deployment.click()
     expect(deployment).to_have_attribute("aria-current", "location")
     page.go_back()
     expect(fetch_tools).to_have_attribute("aria-current", "location")
     page.go_forward()
     expect(deployment).to_have_attribute("aria-current", "location")
+    # Simulate a fresh heartbeat from the fixture worker just before health
+    # checks. The earlier browser exercises may outlast the stale threshold.
+    worker_checkin(database, "b" * 40)
     page.reload()
     expect(deployment).to_have_attribute("aria-current", "location")
     health = page.locator("#health-details")
     expect(health).to_contain_text("Recently checked in")
     expect(health).to_contain_text("Reachable")
+    reveal_admin_menu(page)
     settings_nav.get_by_role("link", name="Search & AI").click()
     ollama = page.locator("details").filter(has_text="Ollama (local)")
     ollama.locator("summary").click()
@@ -472,6 +520,7 @@ def exercise(browser, base, width, height, output):
     direct = page.locator("details:has(form[data-provider='openai'])")
     page.route("**/api/admin/direct-models", lambda route: route.fulfill(json={"models":["gpt-example", "gpt-another"]}))
     page.reload()
+    reveal_admin_menu(page)
     page.get_by_role("link", name="Search & AI").click()
     direct.locator("summary").click()
     expect(direct.get_by_label("Available models").locator("option[value='gpt-example']")).to_have_count(1)
@@ -497,6 +546,7 @@ def exercise(browser, base, width, height, output):
     dialog.get_by_role("button", name="Remove and disable").click()
     expect(brave.get_by_text("Credential: not set", exact=False)).to_be_visible()
     expect(remove).to_be_disabled()
+    reveal_admin_menu(page)
     appearance.click()
     label = page.get_by_role("textbox", name="Login button text")
     expect(label).to_have_value("Sign in with Authentik")
@@ -511,6 +561,7 @@ def exercise(browser, base, width, height, output):
     page.get_by_role("button", name="Restore default label").click()
     dialog.get_by_role("button", name="Restore default", exact=True).click()
     expect(label).to_have_value("Sign in with Authentik")
+    reveal_admin_menu(page)
     deployment.click()
     queue_limit = page.get_by_role("spinbutton", name="Maximum queued and running jobs")
     expect(queue_limit).to_have_value("25")
@@ -528,7 +579,9 @@ def exercise(browser, base, width, height, output):
     assert not failures, failures
     if output:
         page.screenshot(path=str(output / f"admin-{width}.png"), full_page=True)
+    reveal_admin_menu(page)
     page.get_by_role("link", name="Users and sign-in").click()
+    expect(page.locator('.admin-section-nav [aria-current="page"]')).to_have_text("Users and sign-in")
     expect(page.get_by_role("heading", name="ShopSleuth users")).to_be_visible()
     expect(page.locator("#identity-users")).to_contain_text("Test Shopper")
     expect(page.locator("#identity-users")).to_contain_text("Member")
@@ -607,9 +660,11 @@ def exercise(browser, base, width, height, output):
         expect(page.locator("#max-active-origin")).to_contain_text("SHOPSLEUTH_MAX_ACTIVE_JOBS")
         expect(page.locator("#max-active-origin .source-badge")).to_have_text("Environment · locked")
         expect(page.get_by_role("spinbutton", name="New jobs per user per hour")).to_be_enabled()
+        reveal_admin_menu(page)
         page.get_by_role("link", name="Appearance").click()
         expect(page.get_by_role("textbox", name="Login button text")).to_be_disabled()
         expect(page.locator("#login-label-source")).to_contain_text("SHOPSLEUTH_LOGIN_BUTTON_TEXT")
+        reveal_admin_menu(page)
         page.get_by_role("link", name="Search & AI").click()
         brave = page.locator("details:has(form[data-provider='brave'])")
         brave.locator("summary").click()
@@ -701,7 +756,7 @@ if __name__ == "__main__":
             with sync_playwright() as p:
                 browser = p.chromium.launch(channel="msedge")
                 for viewport in [(390, 844), (1440, 900)]:
-                    exercise(browser, f"https://127.0.0.1:{server.server_port}", *viewport, output)
+                    exercise(browser, f"https://127.0.0.1:{server.server_port}", *viewport, output, database)
                 member_preview(browser, f"https://127.0.0.1:{server.server_port}", output)
         finally:
             server.shutdown()

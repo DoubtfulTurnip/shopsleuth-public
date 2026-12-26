@@ -9,7 +9,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 from bs4 import BeautifulSoup
 
-from . import domain_context, renderers, searx, research, urlscan, threat_feeds
+from . import domain_context, renderers, searx, research, urlscan, threat_feeds, regions
 from .classification import ordinary_product
 from .redaction import redact_credentials
 from .fetch import FetchFailure, UnsafeURL, fetch
@@ -240,7 +240,7 @@ def search(url, blocked, *, settings=None, region="NZ"):
     return results
 
 
-def investigate(url, blocked, *, settings=None, reserve=None, record_fetch=None, classify=None, research_cache=None, region="NZ", feed_lookup=None, active_scans=(), scan_lookup=None):
+def investigate(url, blocked, *, settings=None, reserve=None, record_fetch=None, classify=None, research_cache=None, region=regions.DEFAULT_REGION, feed_lookup=None, active_scans=(), scan_lookup=None):
     evidence = []
     gaps = [SCOPE]
     search_configured = searx.enabled(settings) or bool(provider_setting("BRAVE_SEARCH_API_KEY", settings))
@@ -309,6 +309,12 @@ def investigate(url, blocked, *, settings=None, reserve=None, record_fetch=None,
         else:
             gaps.append("Active scanning was skipped: a confirmed ordinary public product page is required and known dangerous links are not submitted.")
     concern=any("active_scan_concern" in row.get("signals",[]) for row in evidence)
+    # Infer the market only from the successfully fetched, exact public
+    # listing. Never infer a user's location, or trust an unvisited URL.
+    listing_url = url if research.safe_public_url(url) and not matched and any(
+        row.get("source","").startswith("Retailer website") and row.get("url") == url
+        and "redirected_host" not in row.get("signals",[]) for row in evidence) else ""
+    region, region_source = regions.resolve(region, identified, listing_url)
     reviews, offers, possible, listings = [], [], [], []
     if not matched and any(row.get("source","").startswith("Retailer website") for row in evidence) and research.safe_public_url(url):
         try:
@@ -341,7 +347,7 @@ def investigate(url, blocked, *, settings=None, reserve=None, record_fetch=None,
     except Exception:
         commentary = None
         gaps.append("AI-assisted explanation is unavailable.")
-    shopping = redact_credentials(research.assessment(evidence, identified, reviews, offers, possible, listings, region), settings)
+    shopping = redact_credentials(research.assessment(evidence, identified, reviews, offers, possible, listings, region, region_source=region_source), settings)
     if matched:
         summary = "The submitted URL matched a threat intelligence source."
     elif concern:
