@@ -23,19 +23,25 @@ def label_for(identity):
     return "App user"
 
 
-def observe(path, owner, identity, admin, app_secret):
+def observe(path, owner, identity, admin, app_secret, *, allowed=True, approved_groups=None):
     key = hmac.digest(app_secret.encode(), owner.encode(), "sha256").hex()
     with connection(path) as db:
         db.execute("INSERT INTO identity_directory VALUES (?, ?, ?, ?, ?) ON CONFLICT(owner) "
                    "DO UPDATE SET label=excluded.label, role=excluded.role, last_seen=excluded.last_seen",
-                   (key, secrets.token_hex(4), label_for(identity), "admin" if admin else "member", int(time.time())))
+                   (key, secrets.token_hex(4), label_for(identity), "admin" if admin else "member" if allowed else "revoked", int(time.time())))
+        if approved_groups is not None:
+            claims = identity.get("groups", [])
+            groups = sorted(set(approved_groups).intersection(group for group in claims if isinstance(group, str))) if isinstance(claims, list) else []
+            db.execute("INSERT INTO identity_directory_groups VALUES (?, ?) ON CONFLICT(owner) "
+                       "DO UPDATE SET groups=excluded.groups", (key, json.dumps(groups)))
 
 
 def directory(path, page=1):
     with connection(path) as db:
-        rows = db.execute("SELECT reference, label, role, last_seen FROM identity_directory "
-                          "ORDER BY last_seen DESC, reference DESC LIMIT 51 OFFSET ?", ((page - 1)*50,)).fetchall()
-    return {"users": [dict(row) for row in rows[:50]], "page": page, "has_more": len(rows) > 50}
+        rows = db.execute("SELECT reference, label, role, last_seen, groups FROM identity_directory "
+                          "LEFT JOIN identity_directory_groups USING (owner) ORDER BY last_seen DESC, reference DESC LIMIT 51 OFFSET ?", ((page - 1)*50,)).fetchall()
+    return {"users": [dict(row) | {"groups": json.loads(row["groups"]) if row["groups"] else None} for row in rows[:50]],
+            "page": page, "has_more": len(rows) > 50}
 
 
 def load(db, box):

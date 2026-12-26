@@ -534,3 +534,11 @@ input, textarea, select { transition: border-color 140ms ease, background-color 
 .shopping-market { margin-top:.75rem; }
 .shopping-market h4 { font-size:1rem; margin-block:.6rem .3rem; }
 .shopping-market .shopping-row + .shopping-row { margin-top:.4rem; }
+
+/* Local raster-only sign-in branding and verified OIDC profile picture. */
+.account-avatar, .login-icon, .profile-avatar, .login-icon-preview {
+  object-fit: contain; flex: 0 0 auto; vertical-align: middle;
+}
+.account-avatar, .profile-avatar { border-radius: 50%; }
+.login-icon, .account-avatar { margin-inline-end: .35rem; }
+.profile-avatar, .login-icon-preview { margin-block: .5rem; }

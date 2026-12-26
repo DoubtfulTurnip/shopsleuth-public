@@ -221,7 +221,7 @@ function show(settings) {
 async function settingsRequest(options) {
   const response = await fetch("/api/admin/settings", options);
   if (response.status === 401 || response.status === 403) {
-    throw new Error("Admin access is unavailable or expired. Sign out and back in.");
+    throw new Error("Administrator access may have expired. Choose Refresh administrator access in Appearance.");
   }
   const body = await response.json().catch(() => ({}));
   if (!response.ok) {
@@ -574,7 +574,7 @@ async function loadHealth() {
   try {
     const response = await fetch("/api/admin/health");
     if (response.status === 401 || response.status === 403) {
-      throw new Error("Admin access is unavailable or expired. Sign out and back in.");
+      throw new Error("Administrator access may have expired. Choose Refresh administrator access in Appearance.");
     }
     if (!response.ok) throw new Error("Health is unavailable. Refresh to try again.");
     const health = await response.json();

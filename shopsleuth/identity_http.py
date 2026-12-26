@@ -3,6 +3,7 @@ import json
 import secrets
 import sqlite3
 import time
+from urllib.parse import urlsplit
 
 from authlib.integrations.flask_client.apps import FlaskOAuth2App
 from authlib.integrations.flask_client.integration import FlaskIntegration
@@ -21,6 +22,47 @@ def auth_client(config, name, credentials, options=None):
                           client_id=credentials["client_id"], client_secret=credentials["client_secret"],
                           client_kwargs=CLIENT_KWARGS | {"scope": " ".join(options["scopes"])},
                           server_metadata_url=config["OIDC_ISSUER"] + ".well-known/openid-configuration")
+
+
+
+def account_claim(client, token, issuer):
+    """Supplement the verified ID-token claims with the issuer's UserInfo.
+
+    Signed values take precedence; only the same subject and exact HTTPS
+    issuer origin may supply additional profile/group attributes.
+    """
+    claim = dict(token["userinfo"])
+    if claim.get("iss") != issuer or not isinstance(claim.get("sub"), str) or not claim["sub"]:
+        raise ValueError("Unexpected identity")
+    if ("groups" in claim and "picture" in claim) or not token.get("access_token"):
+        return claim
+    try:
+        endpoint = client.load_server_metadata().get("userinfo_endpoint", "")
+        target, approved = urlsplit(endpoint), urlsplit(issuer)
+        if (target.scheme != "https" or target.hostname != approved.hostname
+                or (target.port or 443) != (approved.port or 443) or target.username or target.password
+                or target.fragment or target.query):
+            return claim
+        deadline = time.monotonic() + 4
+        with client.get(endpoint, token=token, timeout=(2, 2), allow_redirects=False, stream=True) as response:
+            if response.status_code != 200:
+                return claim
+            raw = bytearray()
+            for part in response.iter_content(4096):
+                raw += part
+                if len(raw) > 65536 or time.monotonic() > deadline:
+                    return claim
+        info = json.loads(raw)
+        if not isinstance(info, dict) or info.get("sub") != claim["sub"] or info.get("iss", issuer) != issuer:
+            return claim
+        for name in ("groups", "picture", "name", "preferred_username"):
+            if name not in claim and name in info:
+                claim[name] = info[name]
+    except Exception:
+        # Missing optional profile data cannot change a signed group claim.
+        # With no group claim the caller denies member or administrator access.
+        pass
+    return claim
 
 
 def trial_configuration(config, current, kind):
@@ -50,9 +92,10 @@ def verify_callback(app, path, has_admin_access):
         draft, credentials, options, context = trial_configuration(app.config, current, kind)
         if draft["id"] != trial["draft"] or options != trial.get("options") or context != trial.get("context"):
             raise RevisionConflict
-        token = auth_client(app.config, "oidc_trial", credentials, options).authorize_access_token()
-        claim = token["userinfo"]
+        client = auth_client(app.config, "oidc_trial", credentials, options)
+        token = client.authorize_access_token()
         issuer = app.config["OIDC_ISSUER"]
+        claim = account_claim(client, token, issuer)
         groups = claim.get("groups")
         if (claim.get("iss") != issuer
                 or json.dumps([issuer, claim.get("sub")]) != session["owner"]

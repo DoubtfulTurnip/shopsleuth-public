@@ -60,7 +60,7 @@ The reference cache excludes personal keys, private notes, private/signed URLs, 
 
 ### 1. Prepare authentication
 
-Create a confidential OIDC client and register the exact callback URL for your application, for example `https://shop.example.com/oauth/callback`. Configure the provider to include a permitted `groups` claim in the ID token. Use separate, restricted administrator groups for administrative access.
+Create a confidential OIDC client and register the exact callback URL for your application, for example `https://shop.example.com/oauth/callback`. Configure the provider to include a permitted `groups` claim in the signed ID token or same-issuer UserInfo response. Use separate, restricted administrator groups for administrative access.
 
 ### 2. Configure the application
 
@@ -134,7 +134,7 @@ Retailer refusals, rate limits and verification challenges are not a reason to b
 
 ## Administration
 
-Administrators must meet the deployment member-access policy and belong to a distinct administrator group. Admin grants expire after 20 minutes; reauthenticate to regain them. A group change does not immediately revoke an existing grant, so revoke the application session for emergency removal.
+Administrators must meet the deployment member-access policy and belong to a distinct administrator group. Admin grants expire after 20 minutes; open Admin settings to refresh verified OIDC claims without logging out. Provider group changes apply on account refresh/sign-in; revoke the app session for immediate emergency removal.
 
 The admin area includes:
 
@@ -145,7 +145,7 @@ The admin area includes:
 | **Retailer fetch tools** | Enable/disable renderers, tier priorities, approved connection destinations. |
 | **Fetch diagnostics** | Aggregate tier outcomes and Browserless Cloud consumption, without submitted URLs or user identifiers. |
 | **Deployment controls** | Queue capacity, per-account submission limit, retailer timeout, web/worker versions and health. |
-| **Users and sign-in** | Observed sign-ins and roles, permitted member groups, opt-in staged OIDC client rotation. |
+| **Users and sign-in** | Verified group and avatar sync, login icon, observed roles, permitted group bounds, and staged OIDC client rotation. |
 | **Notifications & feedback** | Gotify, stateful Apprise, SMTP and administrator responses to member reports. |
 
 Destructive settings actions require explicit confirmation; environment-owned controls cannot be edited through the WebUI.

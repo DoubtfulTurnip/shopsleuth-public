@@ -26,6 +26,9 @@
     <div class="profile-summary">
     <section class="report integration-settings">
       <h2>Account</h2>
+      {% if avatar_available %}<img class="profile-avatar" src="{{ url_for('account_avatar') }}" alt="Your profile picture" width="72" height="72">{% endif %}
+      {% if sync == "ok" %}<p role="status">Account and group membership refreshed.</p>{% elif sync == "changed" %}<p role="status">Your provider no longer grants administrator access.</p>{% endif %}
+      <p><a class="button secondary" href="/account/refresh?return=profile">Refresh account from sign-in provider</a></p>
       <p id="profile-identity">Signed in.</p>
       <p>Your sign-in provider manages your account and access.</p>
     </section>

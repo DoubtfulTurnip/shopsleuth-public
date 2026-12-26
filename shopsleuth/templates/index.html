@@ -25,7 +25,7 @@
       {% if signed_in %}
       <nav class="workspace-nav" aria-label="Account and administration">
         {% if is_admin %}<a class="button nav-action" href="{{ url_for('admin_page') }}">Admin settings</a>{% endif %}
-        <a class="button nav-action" href="{{ url_for('profile_page') }}">Profile</a>
+        <a class="button nav-action" href="{{ url_for('profile_page') }}">{% if avatar_available %}<img class="account-avatar" src="{{ url_for('account_avatar') }}" alt="" width="24" height="24">{% endif %}Profile</a>
         <a class="button nav-action" href="{{ url_for('history_page') }}">History</a>
         <button id="logout" class="secondary nav-action" type="button">Sign out</button>
       </nav>
@@ -94,7 +94,7 @@
         <h2 id="checker-title">Sign in to check a link</h2>
         <p>Keep your checks and notes with your own account.</p>
       </div>
-      <a class="button" href="{{ url_for('login') }}">{{ login_button_text }}</a>
+      <a class="button" href="{{ url_for('login') }}">{% if login_icon_available %}<img class="login-icon" src="{{ url_for('login_icon') }}" alt="" width="28" height="28">{% endif %}{{ login_button_text }}</a>
     </section>
     {% endif %}
     <section id="report" class="report investigation-report" aria-labelledby="headline" hidden></section>

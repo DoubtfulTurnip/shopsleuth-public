@@ -23,6 +23,7 @@
 <main id="main" class="shell workspace">
   <header class="admin-intro"><h1>Users and sign-in</h1>
     <p>Manage single sign-on and account access.</p>
+    <p><a class="button secondary" href="/account/refresh?return=identity">Refresh my administrator access</a></p>
     <nav class="identity-nav" aria-label="Identity settings"><a class="button secondary" href="#oidc-title">OIDC settings</a><a class="button secondary" href="#users">User directory</a></nav>
   </header>
   <p id="identity-status" role="status" aria-live="polite"></p>
@@ -78,6 +79,16 @@
       </div>
       <p class="field-help">S256 PKCE, signed identity tokens and the application callback remain mandatory. <a href="{{ url_for('admin_page') }}#appearance-title">Edit the sign-in button label</a> in Appearance.</p>
     </form>
+    <h3>Login button icon</h3>
+    <form id="login-icon-form" class="report integration-settings identity-panel" hidden>
+      <p id="login-icon-source" class="field-help"></p>
+      <img id="login-icon-preview" class="login-icon-preview" alt="Current login button icon" width="64" height="64" hidden>
+      <label for="login-icon-file">Upload an icon (PNG, JPEG or WebP, up to 256 KB)</label>
+      <input id="login-icon-file" type="file" accept="image/png,image/jpeg,image/webp">
+      <div class="app-limit-actions"><button type="submit">Save icon</button>
+        <button type="button" class="danger" id="login-icon-remove">Remove icon</button></div>
+      <p id="login-icon-status" role="status" aria-live="polite"></p>
+    </form>
     <h3 id="groups-title">3. Roles and access</h3>
     <div class="identity-fields integration-settings">
       <label for="oidc-admin-groups">Administrator groups</label>
@@ -85,7 +96,7 @@
       <p id="admin-groups-source" class="field-help">Deployment trust anchor · OIDC_ADMIN_GROUPS. Change in .env / Compose only after verifying that a trusted administrator retains access.</p>
     </div>
     <div class="identity-fields integration-settings"><label for="oidc-allowed-groups">Approved member-group choices</label><input id="oidc-allowed-groups" disabled aria-describedby="allowed-groups-source"><p class="field-help" id="allowed-groups-source"></p></div>
-    <p>Narrow which deployment-approved groups may sign in as members. Changes apply at the next sign-in. Existing app administrators who meet the deployment rules retain access.</p>
+    <p>Narrow which deployment-approved groups may sign in as members. Changes apply on sign-in or account refresh. Administrator access is rechecked with the provider every 20 minutes without requiring sign-out. Your provider must include group membership in signed identity claims or its trusted UserInfo response.</p>
     <form id="identity-groups" class="report integration-settings identity-panel" aria-describedby="oidc-groups-source" hidden>
       <p id="oidc-groups-source" class="field-help"></p>
       <div id="identity-group-options"></div>
@@ -117,7 +128,7 @@
   </section>
   <section class="admin-section" id="users" aria-labelledby="users-title">
     <h2 id="users-title">ShopSleuth users</h2>
-    <p>Accounts appear after a successful sign-in. Roles reflect the last sign-in, not current Authentik membership.</p>
+    <p>Accounts appear after successful sign-in. Roles reflect the last successful sign-in or account refresh; they are not a live provider directory. Profile pictures sync when the provider supplies a supported raster picture.</p>
     <div class="report identity-panel">
       <p id="users-status" role="status">Loading users.</p>
       <ul id="identity-users" class="identity-users"></ul>
