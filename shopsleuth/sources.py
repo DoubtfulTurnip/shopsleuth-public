@@ -18,7 +18,7 @@ from .fetch import normalise
 from .settings import CLOUD_AI_FIELDS, KEYS, valid_model_field
 
 
-def provider_json(url, *, params=None, headers=None, body=None, deadline=7, maximum=1024 * 1024):
+def provider_json(url, *, params=None, headers=None, body=None, deadline=7, maximum=1024 * 1024, pending_status=None):
     method = "POST" if body is not None else "GET"
     expires = time.monotonic() + deadline + 3
     with requests.Session() as session:
@@ -28,6 +28,8 @@ def provider_json(url, *, params=None, headers=None, body=None, deadline=7, maxi
             method, url, params=params, headers=request_headers, json=body,
             timeout=(3, deadline), allow_redirects=False, stream=True,
         ) as response:
+            if pending_status is not None and response.status_code == pending_status:
+                return None
             if response.status_code != 200:
                 raise ValueError("Provider query failed.")
             if response.headers.get("Content-Encoding", "identity").strip().lower() != "identity":

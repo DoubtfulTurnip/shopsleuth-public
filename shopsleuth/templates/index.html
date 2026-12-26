@@ -62,6 +62,17 @@
             </select>
             <p class="field-help" id="region-help">Choose where you want to buy. We separate sellers in that country from overseas and unknown locations. We do not use your location.</p>
           </div>
+          {% if active_scan_options %}
+          <details class="check-context">
+              <summary><span class="context-summary-title">Optional security scans</span><span class="context-summary-hint">Send link to a scanner</span></summary>
+              <fieldset><legend>Choose only if you want an external security scan</legend>
+                <p class="field-help">The selected services will visit your exact public product link and may retain scan data. Private, sensitive or uncertain links are not submitted. A scan cannot guarantee a shop is safe.</p>
+                {% for name,label in active_scan_options.items() %}
+                <label><input type="checkbox" name="active_scans" value="{{ name }}"> {{ label }}{% if name == 'urlscan_private' %} (private only){% endif %}</label>
+                {% endfor %}
+              </fieldset>
+            </details>
+          {% endif %}
           <details class="check-context">
             <summary><span class="context-summary-title">Optional details</span><span class="context-summary-hint">Source and notes</span></summary>
             <div class="context-fields">

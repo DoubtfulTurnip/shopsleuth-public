@@ -16,6 +16,8 @@ KEYS = {
     "brave": "BRAVE_SEARCH_API_KEY",
     "web_risk": "WEB_RISK_API_KEY",
     "urlscan": "URLSCAN_API_KEY",
+    "checkphish": "CHECKPHISH_API_KEY",
+    "urlscan_private": "URLSCAN_PRIVATE_API_KEY",
     "phishtank": "PHISHTANK_APP_KEY",
     "urlhaus": "URLHAUS_AUTH_KEY",
     "openrouter": "OPENROUTER_API_KEY",
@@ -52,6 +54,7 @@ PRICE = re.compile(r"\d{1,4}(?:\.\d{1,8})?")
 COST_LIMIT = Decimal("0.02")
 FETCH_PRIORITY = {"firecrawl": 10, "browserless": 20, "browserless_cloud": 30}
 MONTHLY_DEFAULT = 20
+ACTIVE_SCAN_DEFAULTS = {"checkphish": 5, "urlscan_private": 3}
 
 
 def valid_model_field(field, value, name="openrouter"):
@@ -82,6 +85,8 @@ def provider_env(name):
         fields["api_version"] = prefix + "_API_VERSION"
     if name == "browserless_cloud":
         fields["monthly_limit"] = prefix + "_MONTHLY_LIMIT"
+    if name in ACTIVE_SCAN_DEFAULTS:
+        fields["daily_limit"] = prefix + "_DAILY_LIMIT"
     if name in CLOUD_AI_FIELDS:
         fields.update(CLOUD_AI_FIELDS[name])
     if name == "ollama":
@@ -116,6 +121,10 @@ def integer(raw, lowest, highest, bad):
     if re.fullmatch(r"[0-9]{1,4}", raw) and lowest <= int(raw) <= highest:
         return int(raw)
     return bad
+
+
+def scan_limit(name, config):
+    return resolve(name, "daily_limit", config, ACTIVE_SCAN_DEFAULTS[name], lambda raw: integer(raw, 1, 25, 0))
 
 
 def cloud_field(field, config):
@@ -233,6 +242,8 @@ def ready(name, config, overrides=None):
                     and (name != "browserless_cloud" or (secret_for(name, config, overrides) and cloud_field("monthly_limit", config)[0] > 0)))
     if not secret_for(name, config, overrides):
         return False
+    if name in ACTIVE_SCAN_DEFAULTS:
+        return scan_limit(name,config)[0] > 0
     if name not in CLOUD_AI_FIELDS:
         return True
     return not cloud_ai_missing(name, config, overrides)
@@ -286,6 +297,8 @@ def view(revision, settings, editable=True):
             record["mode"] = "content" if name != "firecrawl" else "raw HTML"
         if name == "browserless_cloud":
             record["monthly_limit"], fields["monthly_limit"] = cloud_field("monthly_limit", config)
+        if name in ACTIVE_SCAN_DEFAULTS:
+            record["daily_limit"], fields["daily_limit"] = scan_limit(name,config)
         record["field_sources"] = fields
         record["enabled_source"] = enabled_field(name, config)[1]
         providers[name] = record
@@ -344,6 +357,8 @@ def update_provider(name, prior, changes):
         allowed.update(("endpoint", "monthly_limit"))
     if name in LOCAL_ENDPOINTS:
         allowed.add("endpoint")
+    if name in ACTIVE_SCAN_DEFAULTS:
+        allowed.add("daily_limit")
     if not set(changes) <= allowed:
         raise InvalidSettings("Unknown or deployment-only setting.")
     for field in changes:
@@ -364,10 +379,10 @@ def update_provider(name, prior, changes):
             candidate["enabled"] = False
     if "secret" in changes:
         value = changes["secret"]
-        if not isinstance(value, str) or not re.fullmatch(r"[!-~]{8,512}", value):
+        if not isinstance(value, str) or not re.fullmatch(FEED_KEY_PATTERN if name in SHARED_ONLY else r"[!-~]{8,512}", value):
             raise InvalidSettings("Enter a valid provider credential without whitespace (8–512 characters).", field="secret")
         candidate["secret"] = value
-    for field, minimum, maximum in (("priority", 1, 99), ("monthly_limit", 1, 1000)):
+    for field, minimum, maximum in (("priority", 1, 99), ("monthly_limit", 1, 1000), ("daily_limit", 1, 25)):
         if field in changes:
             value = changes[field]
             if type(value) is not int or not minimum <= value <= maximum:
@@ -555,6 +570,8 @@ def worker_settings(path, key, owner=None):
             continue
         if name in KEYS and name not in renderers.LABELS and is_enabled(name, config) and ready(name, config, overrides):
             active[KEYS[name]] = secret_for(name, config, overrides)
+            if name in ACTIVE_SCAN_DEFAULTS:
+                active.setdefault("active_scan_limits",{})[name] = scan_limit(name,config)[0]
             if name in CLOUD_AI_FIELDS:
                 active.update({env: model_field(field, config, name)[0] for field, env in CLOUD_AI_FIELDS[name].items()})
     return revision, active

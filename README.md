@@ -122,6 +122,7 @@ Direct HTTP retrieval is built in. The remaining providers are optional and **of
 | Page rendering | Firecrawl, self-hosted Browserless, Browserless Cloud | Optional fallback tiers for recognised public product pages when direct retrieval succeeds but product information is missing. |
 | Independent references | SearXNG or Brave Search | Local SearXNG takes precedence when configured; snippets remain unverified. |
 | Threat intelligence | Google Web Risk | Optional lookup; URLs containing query strings are excluded. |
+| Active security scans | CheckPhish; urlscan.io private scans | Disabled by default; each shopper must opt in to submit a verified ordinary public HTTPS product URL. Daily quotas and personal key overrides supported; no public scans or raw scan data stored. |
 | Evidence explanation | OpenRouter, OpenAI, Groq or local Ollama | Choose one; reports work without an AI provider. |
 
 OpenRouter model selection uses the [public text-output model catalog](https://openrouter.ai/docs/api_reference/models), fetched without an API key. The complete supported catalog is cached for 15 minutes per web process. The Refresh catalog button requests a new snapshot, subject to a 15-second fetch cooldown. Filtering only changes the browser's local dropdown; it never sends a search to OpenRouter. Model selection still looks up public fixed-token pricing, and deployment-managed values remain locked.

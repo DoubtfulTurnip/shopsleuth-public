@@ -240,7 +240,7 @@ def search(url, blocked, *, settings=None, region="NZ"):
     return results
 
 
-def investigate(url, blocked, *, settings=None, reserve=None, record_fetch=None, classify=None, research_cache=None, region="NZ", feed_lookup=None):
+def investigate(url, blocked, *, settings=None, reserve=None, record_fetch=None, classify=None, research_cache=None, region="NZ", feed_lookup=None, active_scans=(), scan_lookup=None):
     evidence = []
     gaps = [SCOPE]
     search_configured = searx.enabled(settings) or bool(provider_setting("BRAVE_SEARCH_API_KEY", settings))
@@ -296,6 +296,19 @@ def investigate(url, blocked, *, settings=None, reserve=None, record_fetch=None,
                 gaps.append(label + " could not be checked because the URL or redirect did not pass the public-network safety check.")
             except Exception:
                 gaps.append(label + " could not be checked.")
+    if active_scans:
+        from .active_scans import LABELS, eligible
+        if not matched and ordinary and identified and eligible(url) and scan_lookup is not None:
+            for name in active_scans:
+                if name not in LABELS:
+                    continue
+                try:
+                    evidence.append(scan_lookup(name,url))
+                except Exception:
+                    gaps.append(LABELS[name]+": scan unavailable or allowance exhausted; no conclusion.")
+        else:
+            gaps.append("Active scanning was skipped: a confirmed ordinary public product page is required and known dangerous links are not submitted.")
+    concern=any("active_scan_concern" in row.get("signals",[]) for row in evidence)
     reviews, offers, possible, listings = [], [], [], []
     if not matched and any(row.get("source","").startswith("Retailer website") for row in evidence) and research.safe_public_url(url):
         try:
@@ -331,6 +344,8 @@ def investigate(url, blocked, *, settings=None, reserve=None, record_fetch=None,
     shopping = redact_credentials(research.assessment(evidence, identified, reviews, offers, possible, listings, region), settings)
     if matched:
         summary = "The submitted URL matched a threat intelligence source."
+    elif concern:
+        summary = "An active scanner reported a possible security concern. Check the shop independently before paying."
     elif evidence:
         summary = "We found some information, but could not establish whether this shop is reliable."
         if shopping["website"]["score"] is not None:
@@ -338,7 +353,7 @@ def investigate(url, blocked, *, settings=None, reserve=None, record_fetch=None,
     else:
         summary = "No evidence was collected. This does not establish that the retailer is safe or unsafe."
     return {
-        "recommendation": "Avoid" if matched else "Insufficient information",
+        "recommendation": "Avoid" if matched else "Caution" if concern else "Insufficient information",
         "confidence": "High" if matched else shopping["website"]["confidence"],
         "summary": summary,
         "ai_explanation": commentary, "shopping": shopping,

@@ -2,7 +2,7 @@ const status = document.querySelector("#profile-status");
 const container = document.querySelector("#profile-providers");
 const identity = document.querySelector("#profile-identity");
 const csrf = document.querySelector('meta[name="csrf-token"]').content;
-const labels = {brave: "Brave Search", web_risk: "Google Web Risk", urlscan: "urlscan.io", openrouter: "OpenRouter", openai: "OpenAI (direct)", groq: "Groq (direct)",
+const labels = {brave: "Brave Search", web_risk: "Google Web Risk", urlscan: "urlscan.io public history", checkphish: "CheckPhish active scan", urlscan_private: "urlscan.io private scan", openrouter: "OpenRouter", openai: "OpenAI (direct)", groq: "Groq (direct)",
   firecrawl: "Firecrawl", browserless: "Browserless", browserless_cloud: "Browserless Cloud"};
 let revision = null;
 let saving = false;

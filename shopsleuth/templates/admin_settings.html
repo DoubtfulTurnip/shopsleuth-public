@@ -68,13 +68,13 @@
     </section>
     {% for section_id, section_title, providers in [
       ('search-tools', 'Search and analysis', [('searxng', 'Local search (SearXNG)'), ('brave', 'Brave Search'), ('openrouter', 'OpenRouter'), ('openai', 'OpenAI (direct)'), ('groq', 'Groq (direct)'), ('ollama', 'Ollama (local)')]),
-      ('security-reputation', 'Security & reputation', [('web_risk', 'Google Web Risk'), ('urlscan', 'urlscan.io (public history)'), ('phishtank', 'PhishTank (local phishing feed)'), ('urlhaus', 'URLhaus (local malware feed)'), ('dns_context', 'Public DNS context'), ('rdap_context', 'Domain registration (RDAP)')])
+      ('security-reputation', 'Security & reputation', [('web_risk', 'Google Web Risk'), ('urlscan', 'urlscan.io (public history)'), ('urlscan_private', 'urlscan.io (private active scan)'), ('checkphish', 'CheckPhish (active scan)'), ('phishtank', 'PhishTank (local phishing feed)'), ('urlhaus', 'URLhaus (local malware feed)'), ('dns_context', 'Public DNS context'), ('rdap_context', 'Domain registration (RDAP)')])
     ] %}
     <section class="admin-section" aria-labelledby="{{ section_id }}" data-admin-section="{{ section_id }}">
     <h2 id="{{ section_id }}" tabindex="-1">{{ section_title }}</h2>
     {% if section_id == 'security-reputation' %}
     <p>Choose which sources check for known risks and public website information. Open a card to save its key, enable it and test the connection. A source with no known match is not proof that a shop is safe.</p>
-    <p class="field-help">PhishTank and URLhaus download public lists and compare links locally; no shopper's link is submitted. urlscan only checks public host history. Google Web Risk checks the eligible public URL with Google.</p>
+    <p class="field-help">PhishTank and URLhaus download public lists and compare links locally; no shopper's link is submitted. The urlscan history card only checks public host history. Active scanners are separate opt-in checks. Google Web Risk checks the eligible public URL with Google.</p>
     {% endif %}
     <div class="provider-grid">
     {% for name, title in providers %}
@@ -103,10 +103,16 @@
       </label>
       <p>Leave blank to keep the existing credential. It is never displayed.</p>
       {% if name == 'urlscan' %}<p>Looks up recent public sightings for the shop hostname only. Does not submit URLs for scanning or determine whether a shop is safe. Check <a href="https://urlscan.io/docs/search/" target="_blank" rel="noopener noreferrer">the provider’s documentation</a> and plan quota before enabling.</p>
+      {% elif name == 'urlscan_private' %}<p>Submits the shopper's exact public listing only when they explicitly choose it. Requires an account with private scan allowance; never submits publicly. Check provider terms and quota.</p>
+      {% elif name == 'checkphish' %}<p>Submits the shopper's exact public listing only when they explicitly choose it. The remote provider visits the page and may retain scan data. Review terms and quota before enabling. Testing submits example.com and uses one scan.</p>
       {% elif name == 'web_risk' %}<p>Checks eligible public URLs against Google's known-threat lists. Does not verify a retailer's reputation. Check provider quota and pricing before enabling.</p>
       {% elif name == 'phishtank' %}<p>Download and locally index verified online phishing links at most hourly. Uses the shared application key; no personal key or shopper URL is used. <a href="https://phishtank.org/developer_info.php" target="_blank" rel="noopener noreferrer">Get an application key</a> and review <a href="https://phishtank.org/terms.php" target="_blank" rel="noopener noreferrer">terms</a>.</p>
       {% elif name == 'urlhaus' %}<p>Download the recent community malware list and locally index active links at most hourly. Use a shared abuse.ch Auth-Key. The free community API is subject to fair use; commercial use may require a subscription. <a href="https://urlhaus.abuse.ch/api/" target="_blank" rel="noopener noreferrer">API documentation and key</a>.</p>{% endif %}
 
+      {% endif %}
+      {% if name in ('checkphish','urlscan_private') %}
+      <label>Maximum daily submissions (all accounts) <input name="daily_limit" type="number" min="1" max="25" step="1"></label>
+      <p>ShopSleuth-wide UTC daily cap, including personal keys and active connection tests. New active scans for this provider are spaced at least 30 seconds apart. The provider may impose a lower limit or charges.</p>
       {% endif %}
       {% if name == 'openrouter' %}
       <label>Filter models <input data-openrouter-filter type="search" maxlength="128" placeholder="Filter the model catalog" autocomplete="off"></label>
@@ -152,7 +158,7 @@
       <div class="app-limit-actions">
         <button type="button" class="secondary" data-provider-probe="{{ name }}">Test connection</button>
       </div>
-      <p class="field-help" data-provider-probe-status role="status" aria-live="polite">Tests your saved settings. No AI analysis is run and no personal information is sent.{% if name in ('brave', 'web_risk', 'urlscan', 'phishtank', 'urlhaus') %} A test may count toward your provider allowance.{% endif %}</p>
+      <p class="field-help" data-provider-probe-status role="status" aria-live="polite">Tests your saved settings. No AI analysis is run and no personal information is sent.{% if name in ('brave', 'web_risk', 'urlscan', 'phishtank', 'urlhaus', 'checkphish', 'urlscan_private') %} A test may count toward your provider allowance.{% endif %}</p>
     </details>
     {% endfor %}
     </div>
@@ -161,7 +167,7 @@
       <h3 id="other-security-sources">Other reviewed services — not connected</h3>
       <p>These services are not silently enabled or used by ShopSleuth.</p>
       <dl>
-        <dt><strong>CheckPhish</strong></dt><dd>Its documented API creates an active scan. Sending a shopper's link requires a reviewed plan, visibility settings and explicit consent; no scan is submitted.</dd>
+
         <dt><strong>VirusTotal</strong></dt><dd>Lookup and submission services may share indicators with its community, and public API terms restrict commercial use. Not automatically used.</dd>
         <dt><strong>AbuseIPDB, IPinfo, GreyNoise, Censys, BinaryEdge and related network intelligence</strong></dt><dd>IP or hosting reputation is not a reliable merchant or product rating. Not scored as shop legitimacy.</dd>
         <dt><strong>NZBN business register</strong></dt><dd>Requires an approved subscription key and exact registered business/domain verification. Not connected yet; domain registration is not business verification.</dd>
