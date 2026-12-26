@@ -65,6 +65,6 @@
   addEventListener("popstate", syncFragment);
   syncFragment();
   if (sectionAtFragment()) requestAnimationFrame(() => {
-    document.getElementById(location.hash.slice(1))?.scrollIntoView({block: "nearest"});
+    document.getElementById(location.hash.slice(1))?.scrollIntoView({block: "start"});
   });
 })();
