@@ -509,3 +509,28 @@ input, textarea, select { transition: border-color 140ms ease, background-color 
 /* Invalid fields carry text as well as an outline so colour is never the only cue. */
 .field-error { color: var(--failure-dot); font-size: .85rem; font-weight: 650; margin: .25rem 0 .65rem; display: block; }
 .integration-settings [aria-invalid="true"], form [aria-invalid="true"] { outline: 2px solid var(--failure-dot); outline-offset: 2px; }
+
+
+/* Consumer report: short action and three readable cards before diagnostics. */
+.shopping-cards { display:grid; grid-template-columns:minmax(0,1fr); gap:.75rem; margin:.8rem 0; }
+.shopping-card { min-width:0; background:var(--panel); border:1px solid var(--line); border-radius:var(--control); padding:1rem; display:grid; align-content:start; gap:.35rem; overflow-wrap:anywhere; }
+.shopping-card h3 { font-size:1rem; color:var(--muted); }
+.shopping-score { font-size:clamp(1.45rem, 3vw, 2rem); line-height:1.2; font-weight:700; color:var(--ink); }
+.shopping-card meter { width:100%; accent-color:var(--action); }
+.shopping-label { font-weight:650; }
+.shopping-next { display:grid; gap:.35rem; padding:.85rem 1rem; border-left:3px solid var(--field-border); background:var(--surface); }
+.shopping-next button { width:fit-content; max-width:100%; }
+.shopping-next h3,.shopping-list h3 { font-size:1.05rem; }
+.shopping-list { margin-top:.55rem; display:grid; gap:.45rem; }
+.shopping-row { display:grid; grid-template-columns:minmax(0,1fr); gap:.2rem; border:1px solid var(--line); border-radius:var(--control); padding:.75rem; overflow-wrap:anywhere; }
+.shopping-row a { min-height:44px; display:flex; align-items:center; font-weight:650; }
+.shopping-details { margin-top:1rem; }
+.shopping-details > summary { min-height:44px; cursor:pointer; padding:.8rem; border:1px solid var(--line); border-radius:var(--control); font-weight:650; }
+@media (min-width:50rem) { .shopping-cards { grid-template-columns:repeat(3,minmax(0,1fr)); } }
+
+.market-choice { display:grid; gap:.3rem; margin-block:.75rem; max-width:34rem; }
+.market-choice select { min-height:44px; width:100%; }
+.market-choice label { font-weight:650; }
+.shopping-market { margin-top:.75rem; }
+.shopping-market h4 { font-size:1rem; margin-block:.6rem .3rem; }
+.shopping-market .shopping-row + .shopping-row { margin-top:.4rem; }

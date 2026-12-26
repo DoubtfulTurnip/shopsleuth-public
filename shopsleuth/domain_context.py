@@ -89,8 +89,10 @@ def rdap(domain):
             continue
     if len(dates) != 1:
         return []
-    return [{"source": NAMES["rdap_context"], "url": "https://www.iana.org/assignments/rdap-dns",
-             "facts": ["Registry-reported registration date for " + domain + ": " + dates.pop() + ".",
+    registered=dates.pop()
+    signals=["recent_domain"] if (datetime.now(timezone.utc).date()-date.fromisoformat(registered)).days<90 else []
+    return [{"source": NAMES["rdap_context"], "url": "https://www.iana.org/assignments/rdap-dns", "signals":signals,
+             "facts": ["Registry-reported registration date for " + domain + ": " + registered + ".",
                        "Registration age does not verify current ownership, trading history, or retailer reliability."]}]
 
 

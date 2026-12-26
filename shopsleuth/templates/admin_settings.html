@@ -67,7 +67,7 @@
     <section class="admin-section" aria-labelledby="search-tools" data-admin-section="search-tools">
     <h2 id="search-tools" tabindex="-1">Search and analysis</h2>
     <div class="provider-grid">
-    {% for name, title in [('searxng', 'Local search (SearXNG)'), ('brave', 'Brave Search'), ('web_risk', 'Google Web Risk'), ('dns_context', 'Public DNS context'), ('rdap_context', 'Domain registration (RDAP)'), ('openrouter', 'OpenRouter'), ('openai', 'OpenAI (direct)'), ('groq', 'Groq (direct)'), ('ollama', 'Ollama (local)')] %}
+    {% for name, title in [('searxng', 'Local search (SearXNG)'), ('brave', 'Brave Search'), ('web_risk', 'Google Web Risk'), ('urlscan', 'urlscan.io (public history)'), ('dns_context', 'Public DNS context'), ('rdap_context', 'Domain registration (RDAP)'), ('openrouter', 'OpenRouter'), ('openai', 'OpenAI (direct)'), ('groq', 'Groq (direct)'), ('ollama', 'Ollama (local)')] %}
     <details class="report provider-card" hidden>
       <summary><span>{{ title }}</span><span class="provider-state" aria-label="Provider status"></span></summary>
       <form method="post" action="{{ url_for('admin_settings') }}" autocomplete="off" class="integration-settings" data-provider="{{ name }}" hidden>
@@ -92,6 +92,7 @@
         <input name="secret" type="password" minlength="8" maxlength="512" pattern="[!-~]{8,512}" autocomplete="new-password" spellcheck="false">
       </label>
       <p>Leave blank to keep the existing credential. It is never displayed.</p>
+      {% if name == 'urlscan' %}<p>Looks up recent public sightings for the shop hostname only. Does not submit URLs for scanning or determine whether a shop is safe. Check your plan terms and quota before enabling.</p>{% endif %}
 
       {% endif %}
       {% if name == 'openrouter' %}
@@ -138,7 +139,7 @@
       <div class="app-limit-actions">
         <button type="button" class="secondary" data-provider-probe="{{ name }}">Test connection</button>
       </div>
-      <p class="field-help" data-provider-probe-status role="status" aria-live="polite">Tests your saved settings. No AI analysis is run and no personal information is sent.{% if name in ('brave', 'web_risk') %} A test may count toward your provider allowance.{% endif %}</p>
+      <p class="field-help" data-provider-probe-status role="status" aria-live="polite">Tests your saved settings. No AI analysis is run and no personal information is sent.{% if name in ('brave', 'web_risk', 'urlscan') %} A test may count toward your provider allowance.{% endif %}</p>
     </details>
     {% endfor %}
     </div></section>

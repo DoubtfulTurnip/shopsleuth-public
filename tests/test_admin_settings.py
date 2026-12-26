@@ -456,7 +456,7 @@ class AdminSettingsTests(unittest.TestCase):
                 self.assertEqual(investigate.call_args.kwargs["settings"], {"BRAVE_SEARCH_API_KEY": FIXTURE_TOKEN})
                 self.assertEqual(self.client.post("/api/jobs", json={"url": url}, headers=self.csrf).json["id"], second)
 
-    def test_environment_change_invalidates_shared_cached_evidence(self):
+    def test_credentialed_search_never_reuses_cross_owner_results(self):
         from shopsleuth import worker
         url = "https://shop.example/product"
         report = {"evidence": [{"source": "fixture"}]}
@@ -473,15 +473,16 @@ class AdminSettingsTests(unittest.TestCase):
             with patch.object(worker, "claim", side_effect=[db.claim(self.database), StopIteration]):
                 with self.assertRaises(StopIteration):
                     worker.run()
-            self.assertEqual(investigate.call_count, 1)
+            self.assertEqual(investigate.call_count, 2)
             with patch.dict("os.environ", {"BRAVE_SEARCH_API_KEY": "different-fixture-key"}):
                 db.enqueue(self.database, "owner-three", url)
                 with patch.object(worker, "claim", side_effect=[db.claim(self.database), StopIteration]):
                     with self.assertRaises(StopIteration):
                         worker.run()
-                self.assertEqual(investigate.call_count, 2)
+                self.assertEqual(investigate.call_count, 3)
                 self.assertEqual(investigate.call_args.kwargs["settings"], {"BRAVE_SEARCH_API_KEY": "different-fixture-key"})
             with db.connection(self.database) as con:
+                self.assertEqual(con.execute("SELECT count(*) FROM research_cache").fetchone()[0], 0)
                 stored = repr([tuple(row) for row in con.execute("SELECT * FROM evidence_cache")]) + repr([tuple(row) for row in con.execute("SELECT * FROM job_evidence_scope")])
             self.assertNotIn(FIXTURE_TOKEN, stored)
             self.assertNotIn("different-fixture-key", stored)

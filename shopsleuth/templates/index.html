@@ -52,6 +52,16 @@
             <button type="submit">Check this link</button>
           </div>
           <p class="field-help" id="url-help">Paste a link anyone can open, not a private account or checkout page.</p>
+          <div class="market-choice">
+            <label for="shopping-region">Shopping country</label>
+            <select name="region" id="shopping-region" aria-describedby="region-help">
+              <option value="WORLD"{% if default_region == "WORLD" %} selected{% endif %}>Worldwide / choose a country</option>
+              {% for code, label in regions.items() if code != "WORLD" %}
+              <option value="{{ code }}"{% if code == default_region %} selected{% endif %}>{{ label }}</option>
+              {% endfor %}
+            </select>
+            <p class="field-help" id="region-help">Choose where you want to buy. We separate sellers in that country from overseas and unknown locations. We do not use your location.</p>
+          </div>
           <details class="check-context">
             <summary><span class="context-summary-title">Optional details</span><span class="context-summary-hint">Source and notes</span></summary>
             <div class="context-fields">

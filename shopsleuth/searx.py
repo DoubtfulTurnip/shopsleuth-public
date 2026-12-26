@@ -9,6 +9,7 @@ import requests
 from bs4 import BeautifulSoup
 
 from .fetch import normalise
+from .regions import REGIONS
 from .private_endpoints import effective, normalise as normalise_endpoint
 
 ENABLE = "SHOPSLEUTH_SEARXNG_ENABLED"
@@ -36,11 +37,18 @@ def endpoint(settings=None):
     return f"http://{parts.hostname}:{parts.port or 80}/search"
 
 
-def search_query(url):
+def search_query(url, region="NZ"):
     parts = urlsplit(url)
+    market = " " + REGIONS[region] if region!="WORLD" else ""
     path = parts.path.rstrip("/").split("/")
+    slug = ""
     if len(path) >= 3 and path[-2] in PRODUCT_PARENTS:
         slug = path[-1].lower()
+    elif len(path) >= 4 and path[-3] == "p" and re.fullmatch(r"[A-Za-z]?[0-9]{4,12}[.]html",path[-1]):
+        # Retailer public catalogue route /p/description/item-id.html;
+        # the opaque item code and any query/fragment are not sent.
+        slug = path[-2].lower()
+    if slug:
         if len(slug) <= 140 and re.fullmatch(r"(?:[a-z0-9]{1,26}-){2,11}[a-z0-9]{1,26}", slug):
             words = slug.split("-")
             if (
@@ -48,17 +56,17 @@ def search_query(url):
                 and not PRIVATE_WORDS.intersection(words)
                 and not any(w.isdigit() and len(w) > 4 for w in words)
             ):
-                return " ".join(words) + " New Zealand"
-    return f'"{parts.hostname}" reviews retailer New Zealand'
+                return " ".join(words) + market
+    return f'"{parts.hostname}" reviews retailer' + market
 
 
-def _lookup(url, query):
+def _lookup(url, query, *, language="en-NZ"):
     deadline = time.monotonic() + 17
     with requests.Session() as session:
         session.trust_env = False
         with session.get(
             url,
-            params={"q": query, "format": "json", "language": "en-NZ"},
+            params={"q": query, "format": "json", "language": language},
             headers={"Accept": "application/json", "Accept-Encoding": "identity"},
             timeout=(2, 15),
             stream=True,
@@ -87,12 +95,12 @@ def _text(value, limit):
     return BeautifulSoup(value[:512], "html.parser").get_text(" ", strip=True)[:limit]
 
 
-def references(url, blocked, *, settings=None):
+def references(url, blocked, *, settings=None, region="NZ"):
     if not enabled(settings):
         return []
     url = normalise(url, blocked)
     own = urlsplit(url).hostname.removeprefix("www.")
-    found = _lookup(endpoint(settings), search_query(url))
+    found = _lookup(endpoint(settings), search_query(url,region)) if region=="NZ" else _lookup(endpoint(settings),search_query(url,region),language="en")
     result = []
     seen_hosts = set()
     for item in found[:32]:

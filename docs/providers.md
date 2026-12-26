@@ -37,7 +37,11 @@ Use a dedicated token and choose one of the [official shared-fleet regions](http
 
 A configured local SearXNG instance takes precedence over Brave Search. Provide either a deployment-pinned private origin or approved-origin allowlist and narrow egress to that service. Search snippets are metadata and unverified references, not independent verification of their claims.
 
-Google Web Risk Lookup excludes URLs with query strings. Threat results are partial evidence; absence of a threat match does not certify a site.
+Google Web Risk Lookup excludes query-bearing and recognizably private URLs. Threat results are partial evidence; absence of a threat match does not certify a site.
+
+**urlscan.io public history (optional):** save an API key in Admin or set `URLSCAN_API_KEY` and explicitly enable `SHOPSLEUTH_URLSCAN_ENABLED=1`. Only the approved public hostname is sent to the official [Search API](https://urlscan.io/docs/search/); results are restricted to recent public observations and exact submitted/final host, capped at five. No new scans, report URLs, private/unlisted results, screenshots or raw scan data are requested or stored. A public sighting (or no sighting) is neutral, not a safety or reputation verdict. Review [provider terms](https://urlscan.io/about/terms/) and your account quota before enabling; test uses a fixed public example and requires confirmation. No credentials are shipped. CheckPhish active scan submission and VirusTotal community submissions are intentionally not automatic integrations.
+
+Research uses the actual page's product identifiers, independent shop-domain queries and bounded direct verification of public links. Local SearXNG permits up to five short queries (local/ worldwide identifier variants plus shop reputation); credentialed Brave remains capped at one query and its search data is not cached. Explicit retail condition, currency and stock are checked before listing a lower item price, and seller country/delivery are identified only from published structured listing data. Do not compare landed international prices without shipping and taxes. Only ordinary products can contribute to anonymous 60-day public reference reuse; the current page and threat checks are still fresh.
 
 ## AI explanations
 

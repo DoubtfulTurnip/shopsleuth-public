@@ -76,6 +76,10 @@ class SearxIntegrationTests(TestCase):
                     searx.references(PRODUCT, ())
                 session.get.assert_called_once()
 
+    def test_catalogue_style_public_path_uses_product_slug_without_item_code(self):
+        url="https://shop.example/p/acme-long-handled-desk-lamp/R1234567.html"
+        self.assertEqual(searx.search_query(url),"acme long handled desk lamp New Zealand")
+
     def test_private_or_unrecognised_path_not_sent_as_product_text(self):
         r = searx.search_query("https://retailer.example/products/private-api-secret-token-ONE?password=never#no")
         self.assertEqual(r, '"retailer.example" reviews retailer New Zealand')

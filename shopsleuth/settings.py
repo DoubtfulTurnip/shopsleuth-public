@@ -15,6 +15,7 @@ from .db import connection
 KEYS = {
     "brave": "BRAVE_SEARCH_API_KEY",
     "web_risk": "WEB_RISK_API_KEY",
+    "urlscan": "URLSCAN_API_KEY",
     "openrouter": "OPENROUTER_API_KEY",
     "openai": "OPENAI_API_KEY",
     "groq": "GROQ_API_KEY",
