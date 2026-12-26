@@ -50,6 +50,12 @@ CREATE TABLE IF NOT EXISTS identity_directory (
     owner TEXT PRIMARY KEY, reference TEXT NOT NULL, label TEXT NOT NULL, role TEXT NOT NULL, last_seen INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS identity_seen ON identity_directory(last_seen, reference);
+CREATE TABLE IF NOT EXISTS identity_directory_groups (
+    owner TEXT PRIMARY KEY, groups TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS login_icon (
+    id INTEGER PRIMARY KEY CHECK (id = 1), image BLOB NOT NULL
+);
 CREATE TABLE IF NOT EXISTS identity_config (
     id INTEGER PRIMARY KEY CHECK (id = 1), revision INTEGER NOT NULL, payload BLOB NOT NULL
 );

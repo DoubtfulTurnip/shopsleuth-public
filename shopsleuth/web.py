@@ -7,10 +7,10 @@ import time
 from pathlib import Path
 
 from authlib.integrations.flask_client import OAuth
-from flask import Flask, abort, jsonify, redirect, render_template, request, session
+from flask import Flask, Response, abort, jsonify, redirect, render_template, request, session
 from flask.sessions import SessionInterface, SessionMixin
 
-from . import shares, community, feedback, identity as identity_store, identity_http, notifications, notifications_http, profile
+from . import shares, community, feedback, identity as identity_store, identity_http, identity_media, notifications, notifications_http, profile
 from .config import Config
 from .confirmation import required as confirmation_required
 from .policy import LOGIN_DEFAULT, LOGIN_FIELD, release, semantic_version
@@ -24,9 +24,10 @@ ADMIN_AGE = 20 * 60
 
 
 class StoredSession(dict, SessionMixin):
-    def __init__(self, sid, data=None):
+    def __init__(self, sid, data=None, expires=None):
         super().__init__(data or {})
         self.sid = sid
+        self.expires = expires
 
 
 class DatabaseSessions(SessionInterface):
@@ -35,10 +36,10 @@ class DatabaseSessions(SessionInterface):
         if len(sid) == 43:
             with connection(app.config["DATABASE"]) as db:
                 row = db.execute(
-                    "SELECT data FROM sessions WHERE id=? AND expires>?", (sid, int(time.time()))
+                    "SELECT data, expires FROM sessions WHERE id=? AND expires>?", (sid, int(time.time()))
                 ).fetchone()
             if row:
-                return StoredSession(sid, json.loads(row["data"]))
+                return StoredSession(sid, json.loads(row["data"]), row["expires"])
         return StoredSession(secrets.token_urlsafe(32))
 
     def save_session(self, app, data, response):
@@ -49,13 +50,21 @@ class DatabaseSessions(SessionInterface):
         if not data:
             response.delete_cookie(cookie, secure=True, httponly=True, samesite="Lax")
             return
+        now = int(time.time())
         age = (8 * 3600) if data.get("owner") else 600
+        # An in-session identity refresh must not extend the original login lifetime.
+        if data.expires is not None:
+            age = max(0, min(age, data.expires - now))
         with connection(app.config["DATABASE"]) as db:
-            db.execute(
-                "INSERT INTO sessions VALUES (?, ?, ?) ON CONFLICT(id) "
-                "DO UPDATE SET data=excluded.data, expires=excluded.expires",
-                (data.sid, json.dumps(data), int(time.time()) + age),
-            )
+            if data.expires is not None:
+                # Do not resurrect a session revoked by a concurrent sign-out.
+                updated = db.execute("UPDATE sessions SET data=? WHERE id=? AND expires>?",
+                                     (json.dumps(data), data.sid, now))
+                if updated.rowcount != 1:
+                    response.delete_cookie(cookie, secure=True, httponly=True, samesite="Lax")
+                    return
+            else:
+                db.execute("INSERT INTO sessions VALUES (?, ?, ?)", (data.sid, json.dumps(data), now + age))
         response.set_cookie(cookie, data.sid, max_age=age, secure=True, httponly=True, samesite="Lax")
 
 
@@ -84,9 +93,17 @@ def create_app(settings=None):
         client_kwargs={"scope": " ".join(Config.protocol_defaults(app.config)["scopes"]), "code_challenge_method": "S256", "timeout": 8},
     )
 
+    def known_admin():
+        return bool(session.get("owner") and session.get("admin_group") in app.config["OIDC_ADMIN_GROUPS"])
+
     def has_admin_access():
-        return bool(session.get("owner") and session.get("admin_group") in app.config["OIDC_ADMIN_GROUPS"]
-                    and session.get("admin_until", 0) > int(time.time()))
+        return known_admin() and session.get("admin_until", 0) > int(time.time())
+
+    def refresh_target():
+        if request.path.startswith(("/admin/identity", "/api/admin/identity")):
+            return "identity"
+        return "admin"
+
 
     identity_http.register(app, database, has_admin_access)
     notifications_http.register(app, database, has_admin_access)
@@ -108,7 +125,7 @@ def create_app(settings=None):
 
     @app.before_request
     def require_session():
-        if request.endpoint in {"index", "login", "callback", "health", "static", "shared_page", "shared_report"}:
+        if request.endpoint in {"index", "login", "callback", "health", "static", "shared_page", "shared_report", "login_icon"}:
             return None
         if not session.get("owner"):
             return jsonify(error="Sign in to continue."), 401
@@ -128,6 +145,14 @@ def create_app(settings=None):
                 if confirmation_required(request.endpoint, request.get_json(silent=True)):
                     if request.headers.get("X-Confirm-Destructive") != "yes":
                         return jsonify(error="Confirm this action before continuing."), 400
+        # Renew expired administrator claims through the existing provider session,
+        # never grant privileges on the basis of an old group alone. API writes
+        # fail closed and must be retried explicitly after refresh.
+        if known_admin() and not has_admin_access():
+            if request.path.startswith("/api/admin/"):
+                return jsonify(error="Administrator access needs refreshing.", refresh_url="/account/refresh?return=" + refresh_target()), 403
+            if request.method == "GET" and request.path.startswith("/admin/"):
+                return redirect("/account/refresh?return=" + refresh_target())
         return None
 
     @app.after_request
@@ -161,12 +186,13 @@ def create_app(settings=None):
             except sqlite3.Error:
                 pass
         return render_template("index.html", signed_in=signed_in, login_button_text=login_button_text,
-                               is_admin=has_admin_access(), csrf=session.get("csrf", ""),
+                               is_admin=known_admin(), csrf=session.get("csrf", ""),
+                               avatar_available=bool(session.get("avatar")), login_icon_available=login_icon_available(),
                                sources=community.SOURCES, stats=stats, regions=REGIONS, default_region=DEFAULT_REGION)
 
     @app.get("/profile")
     def profile_page():
-        return render_template("profile.html", csrf=session["csrf"])
+        return render_template("profile.html", csrf=session["csrf"], avatar_available=bool(session.get("avatar")), sync=request.args.get("sync"))
 
     @app.route("/api/profile", methods=["GET", "POST"])
     def profile_settings():
@@ -394,6 +420,82 @@ def create_app(settings=None):
         except SettingsUnavailable:
             return jsonify(error="Encrypted settings storage is unavailable."), 503
 
+    def login_icon_available():
+        try:
+            return identity_media.icon_status(database)["configured"]
+        except sqlite3.Error:
+            return False
+
+    @app.get("/login-icon")
+    def login_icon():
+        try:
+            image = identity_media.icon(database)
+        except sqlite3.Error:
+            abort(404)
+        if not image:
+            abort(404)
+        return Response(image, mimetype="image/png")
+
+    @app.route("/api/admin/login-icon", methods=["GET", "POST"])
+    def admin_login_icon():
+        if not has_admin_access():
+            abort(403)
+        try:
+            if request.method == "GET":
+                return jsonify(identity_media.icon_status(database))
+            # Increase this one request's limit, not the application-wide limit.
+            request.max_content_length = identity_media.MAX_ENCODED + 128
+            body = request.get_json(silent=True)
+            if not isinstance(body, dict) or set(body) != {"image"}:
+                return jsonify(error="Choose an image."), 400
+            if body["image"] is None and request.headers.get("X-Confirm-Destructive") != "yes":
+                return jsonify(error="Confirm removal first."), 400
+            if body["image"] is not None and identity_media.icon_status(database)["configured"] and request.headers.get("X-Confirm-Destructive") != "yes":
+                return jsonify(error="Confirm replacement first."), 400
+            return jsonify(identity_media.set_icon(database, body["image"]))
+        except ValueError as error:
+            return jsonify(error=str(error)), 400
+        except sqlite3.Error:
+            return jsonify(error="Image storage unavailable."), 503
+
+    @app.get("/api/account/avatar")
+    def account_avatar():
+        avatar = session.get("avatar")
+        if not avatar:
+            abort(404)
+        return Response(identity_media.decode(avatar), mimetype="image/png")
+
+    def verified_account(client, token, current):
+        claim = identity_http.account_claim(client, token, issuer)
+        if claim.get("iss") != issuer or not isinstance(claim.get("sub"), str) or not claim["sub"]:
+            raise ValueError("Unexpected identity")
+        groups = claim.get("groups", [])
+        if not isinstance(groups, list) or not all(isinstance(group, str) for group in groups):
+            groups = []
+        admin_group = next((group for group in app.config["OIDC_ADMIN_GROUPS"] if group in groups), None)
+        member_groups = current.get("groups", Config.member_groups(app.config))
+        allowed = bool(set(Config.member_groups(app.config)).intersection(groups)
+                       and (admin_group or set(member_groups).intersection(groups)))
+        owner = json.dumps([issuer, claim["sub"]])
+        return owner, claim, admin_group, allowed
+
+    def apply_account(owner, claim, admin_group):
+        avatar = identity_media.avatar(claim, issuer)
+        if avatar:
+            session["avatar"] = avatar
+        else:
+            session.pop("avatar", None)
+        session.pop("admin_group", None)
+        session.pop("admin_until", None)
+        if admin_group:
+            session.update(admin_group=admin_group, admin_until=int(time.time()) + ADMIN_AGE)
+        session.needs_save = True
+        try:
+            identity_store.observe(database, owner, claim, bool(admin_group), app.config["SECRET_KEY"],
+                                   approved_groups=(*Config.member_groups(app.config), *app.config["OIDC_ADMIN_GROUPS"]))
+        except sqlite3.Error:
+            app.logger.warning("Could not record app sign-in in directory")
+
     @app.get("/login")
     def login():
         if session.get("owner"):
@@ -408,9 +510,65 @@ def create_app(settings=None):
             app.logger.warning("OIDC authorisation unavailable")
             return "Sign-in is currently unavailable.", 503
 
+    @app.get("/account/refresh")
+    def account_refresh():
+        # Destination is a fixed application route, never a supplied URL.
+        destinations = {"admin", "identity", "profile"}
+        destination = request.args.get("return", "profile")
+        if destination not in destinations:
+            abort(400)
+        try:
+            _, client, binding, options = current_identity()
+            state = secrets.token_urlsafe(32)
+            session.pop("oidc_trial", None)
+            session["oidc_refresh"] = {"state": state, "binding": binding, "owner": session["owner"],
+                                       "return": destination, "expires": int(time.time()) + 600}
+            session.needs_save = True
+            # Reuse the identity provider's own SSO session unless the chosen
+            # deployment explicitly requires a fresh authentication prompt.
+            kwargs = {"prompt": options["prompt"]} if options["prompt"] else {}
+            return client.authorize_redirect(app.config["APP_URL"] + "/oauth/callback", state=state, **kwargs)
+        except Exception:
+            session.pop("oidc_refresh", None)
+            app.logger.warning("OIDC account refresh unavailable")
+            return "Could not refresh your account. Return to your profile and try again.", 503
+
+    def refreshed_callback():
+        proof = session.pop("oidc_refresh", None)
+        session.needs_save = True
+        try:
+            current, client, binding, _ = current_identity()
+            if (not proof or proof["expires"] < time.time() or proof["owner"] != session["owner"]
+                    or proof["binding"] != binding or not secrets.compare_digest(proof["state"], request.args.get("state", ""))):
+                raise ValueError("Unexpected refresh callback")
+            owner, claim, admin_group, allowed = verified_account(client, client.authorize_access_token(), current)
+            if owner != session["owner"]:
+                raise ValueError("Different account")
+        except Exception:
+            # A failed refresh does not restore any expired admin privilege.
+            app.logger.warning("OIDC account refresh rejected")
+            return "Account refresh could not be completed. Return to your profile and try again.", 400
+        if not allowed:
+            try:
+                identity_store.observe(database, owner, claim, False, app.config["SECRET_KEY"], allowed=False,
+                                       approved_groups=(*Config.member_groups(app.config), *app.config["OIDC_ADMIN_GROUPS"]))
+            except sqlite3.Error:
+                app.logger.warning("Could not record revoked account in directory")
+            revoke(database)
+            session.clear()
+            return "Your account no longer has access to ShopSleuth.", 403
+        apply_account(owner, claim, admin_group)
+        if proof["return"] in {"admin", "identity"}:
+            if not admin_group:
+                return redirect("/profile?sync=changed")
+            return redirect("/admin/settings" if proof["return"] == "admin" else "/admin/identity")
+        return redirect("/profile?sync=ok")
+
     @app.get("/oauth/callback")
     def callback():
         if session.get("owner"):
+            if session.get("oidc_refresh"):
+                return refreshed_callback()
             if session.get("oidc_trial"):
                 return identity_http.verify_callback(app, database, has_admin_access)
             return redirect("/")
@@ -421,14 +579,8 @@ def create_app(settings=None):
             current, client, binding, _ = current_identity()
             if session.get("oidc_login_binding", "deployment") != binding:
                 raise ValueError("OIDC settings changed during sign-in")
-            token = client.authorize_access_token()
-            identity = token["userinfo"]
-            if identity.get("iss") != issuer or not isinstance(identity.get("sub"), str) or not identity["sub"]:
-                raise ValueError("Unexpected identity")
-            groups = identity.get("groups", [])
-            if not isinstance(groups, list) or not set(Config.member_groups(app.config)).intersection(
-                group for group in groups if isinstance(group, str)
-            ):
+            owner, claim, admin_group, allowed = verified_account(client, client.authorize_access_token(), current)
+            if not allowed:
                 session.clear()
                 return "Your account does not have access to ShopSleuth.", 403
         except Exception:
@@ -437,18 +589,9 @@ def create_app(settings=None):
             return "Sign-in could not be completed. Return to the home page and try again.", 400
         session.clear()
         session.sid = secrets.token_urlsafe(32)
-        admin_group = next((group for group in app.config["OIDC_ADMIN_GROUPS"] if group in groups), None)
-        member_groups = current.get("groups", Config.member_groups(app.config))
-        if not admin_group and not any(g in groups for g in member_groups):
-            return "Your account does not have access to ShopSleuth.", 403
-        owner = json.dumps([issuer, identity["sub"]])
-        try:
-            identity_store.observe(database, owner, identity, bool(admin_group), app.config["SECRET_KEY"])
-        except sqlite3.Error:
-            app.logger.warning("Could not record app sign-in in directory")
+        session.expires = None
         session.update(owner=owner, csrf=secrets.token_urlsafe(32))
-        if admin_group:
-            session.update(admin_group=admin_group, admin_until=int(time.time()) + ADMIN_AGE)
+        apply_account(owner, claim, admin_group)
         return redirect("/")
 
     @app.post("/logout")
