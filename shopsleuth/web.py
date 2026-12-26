@@ -179,6 +179,14 @@ def create_app(settings=None):
                 login_button_text = app_policy(database, app.config["SHOPSLEUTH_SETTINGS_KEY"])[LOGIN_FIELD]
             except sqlite3.Error:
                 pass  # Keep the sign-in link usable if optional appearance storage is unavailable.
+        from .active_scans import LABELS, eligible
+        active_scan_options = {}
+        if signed_in:
+            try:
+                _, snapshot = worker_settings(database, app.config["SHOPSLEUTH_SETTINGS_KEY"], owner=session["owner"])
+                active_scan_options = {name:LABELS[name] for name in snapshot.get("active_scan_limits",{})}
+            except sqlite3.Error:
+                pass
         stats = {"available": False}
         if signed_in:
             try:
@@ -188,7 +196,7 @@ def create_app(settings=None):
         return render_template("index.html", signed_in=signed_in, login_button_text=login_button_text,
                                is_admin=known_admin(), csrf=session.get("csrf", ""),
                                avatar_available=bool(session.get("avatar")), login_icon_available=login_icon_available(),
-                               sources=community.SOURCES, stats=stats, regions=REGIONS, default_region=DEFAULT_REGION)
+                               sources=community.SOURCES, stats=stats, regions=REGIONS, default_region=DEFAULT_REGION, active_scan_options=active_scan_options)
 
     @app.get("/profile")
     def profile_page():
@@ -619,11 +627,17 @@ def create_app(settings=None):
                 raise ValueError("Choose whether to run a fresh check.")
             key = app.config["SHOPSLEUTH_SETTINGS_KEY"]
             revision, snapshot = worker_settings(database, key, owner=session["owner"])
+            from .active_scans import LABELS, eligible
+            active_scans=body.get("active_scans",[])
+            if not isinstance(active_scans,list) or any(not isinstance(n,str) or n not in LABELS for n in active_scans) or len(active_scans)>2:
+                raise ValueError("Choose listed scan providers.")
+            if active_scans and (not community.candidate_allowed(url,body) or not eligible(url) or any(n not in snapshot.get("active_scan_limits",{}) for n in active_scans)):
+                raise ValueError("Active scanning requires an eligible public HTTPS product link without private details and a configured provider.")
             scope = evidence_scope(key, revision, snapshot, app.config["BLOCKED_SUFFIXES"], session["owner"])
             job_id = enqueue(database, session["owner"], url, max_active_jobs=limits["max_active_jobs"],
                              jobs_per_hour=limits["jobs_per_hour"], context=context,
                              community_candidate=community.candidate_allowed(url, body), evidence_scope=scope,
-                             share_candidate=community.candidate_allowed(url, body) and not context, refresh=refresh,region=region)
+                             share_candidate=community.candidate_allowed(url, body) and not context and not active_scans, refresh=refresh,region=region,active_scans=active_scans)
         except UnsafeURL as error:
             return jsonify(error=str(error)), 400
         except QueueFull:

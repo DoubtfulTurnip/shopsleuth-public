@@ -2,12 +2,12 @@ const statusText = document.querySelector("#settings-status");
 const forms = Array.from(document.querySelectorAll(".integration-settings[data-provider]"));
 const csrfToken = document.querySelector('meta[name="csrf-token"]').content;
 const editableFields = ["model", "input_usd_per_million", "output_usd_per_million",
-  "max_estimated_usd", "endpoint", "priority", "monthly_limit", "api_version"];
-const numberFields = new Set(["priority", "monthly_limit"]);
+  "max_estimated_usd", "endpoint", "priority", "monthly_limit", "daily_limit", "api_version"];
+const numberFields = new Set(["priority", "monthly_limit", "daily_limit"]);
 const sourceLabels = {env: "deployment environment (.env / Compose)", admin: "admin panel",
   default: "built-in default", unset: "not set"};
 const fieldLabels = {model: "Model", input_usd_per_million: "Input price", output_usd_per_million: "Output price",
-  max_estimated_usd: "Cost cap", endpoint: "Endpoint", priority: "Priority", monthly_limit: "Monthly cap", api_version: "API version"};
+  max_estimated_usd: "Cost cap", endpoint: "Endpoint", priority: "Priority", monthly_limit: "Monthly cap", daily_limit: "Daily scan cap", api_version: "API version"};
 let revision = null;
 const appearance = document.querySelector("#appearance-form");
 const appearanceStatus = document.querySelector("#appearance-status");

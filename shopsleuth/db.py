@@ -25,6 +25,8 @@ CREATE TABLE IF NOT EXISTS evidence_cache (
 );
 CREATE TABLE IF NOT EXISTS job_region (job_id TEXT PRIMARY KEY, region TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS research_refresh (job_id TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS job_active_scans (job_id TEXT PRIMARY KEY, providers TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS active_scan_usage (provider TEXT NOT NULL, day TEXT NOT NULL, count INTEGER NOT NULL, last_started INTEGER NOT NULL, PRIMARY KEY(provider,day));
 CREATE TABLE IF NOT EXISTS threat_feed_cache (
     provider TEXT PRIMARY KEY, scope TEXT NOT NULL, attempted INTEGER NOT NULL,
     checked INTEGER, payload BLOB
@@ -128,6 +130,24 @@ def reserve_render(path, maximum):
         return True
 
 
+def reserve_active_scan(path, provider, maximum):
+    if provider not in ("checkphish","urlscan_private") or type(maximum) is not int or not 1 <= maximum <= 25:
+        return False
+    day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    now = int(time.time())
+    with connection(path) as db:
+        db.execute("BEGIN IMMEDIATE")
+        recent=db.execute("SELECT MAX(last_started) FROM active_scan_usage WHERE provider=?",(provider,)).fetchone()[0]
+        # Serialize scan starts across workers and admin example tests, including UTC midnight.
+        if recent is not None and now-recent < 30:
+            return False
+        row=db.execute("SELECT count FROM active_scan_usage WHERE provider=? AND day=?",(provider,day)).fetchone()
+        if row and row["count"] >= maximum:
+            return False
+        db.execute("INSERT INTO active_scan_usage VALUES (?,?,1,?) ON CONFLICT(provider,day) DO UPDATE SET count=count+1,last_started=excluded.last_started",(provider,day,now))
+        return True
+
+
 def worker_checkin(path, release):
     with connection(path) as db:
         db.execute("INSERT INTO worker_checkins VALUES (1, ?, ?) ON CONFLICT(id) "
@@ -154,19 +174,22 @@ def deployment_health(path):
 
 
 def enqueue(path, owner, url, *, max_active_jobs=DEFAULTS["max_active_jobs"],
-            jobs_per_hour=DEFAULTS["jobs_per_hour"], context=None, community_candidate=False, evidence_scope="", share_candidate=False, refresh=False, region=DEFAULT_REGION):
+            jobs_per_hour=DEFAULTS["jobs_per_hour"], context=None, community_candidate=False, evidence_scope="", share_candidate=False, refresh=False, region=DEFAULT_REGION, active_scans=()):
+    if not isinstance(active_scans,(list,tuple)) or any(not isinstance(n,str) or n not in ("checkphish","urlscan_private") for n in active_scans):
+        raise ValueError("Choose listed scan providers.")
+    consent=json.dumps(sorted(set(active_scans)))
     if region not in REGIONS:
         raise ValueError("Choose a listed shopping country.")
     now = int(time.time())
     with connection(path) as db:
         db.execute("BEGIN IMMEDIATE")
         duplicate = db.execute(
-            "SELECT jobs.id FROM jobs LEFT JOIN job_context ON job_context.job_id=jobs.id LEFT JOIN job_evidence_scope ON job_evidence_scope.job_id=jobs.id LEFT JOIN job_region ON job_region.job_id=jobs.id WHERE owner=? AND url=? AND COALESCE(job_region.region,'WORLD')=? AND COALESCE(job_context.fingerprint, '')=? AND (? OR NOT EXISTS (SELECT 1 FROM share_candidates c WHERE c.job_id=jobs.id)) AND (status IN ('queued','running') "
+            "SELECT jobs.id FROM jobs LEFT JOIN job_context ON job_context.job_id=jobs.id LEFT JOIN job_evidence_scope ON job_evidence_scope.job_id=jobs.id LEFT JOIN job_region ON job_region.job_id=jobs.id LEFT JOIN job_active_scans ON job_active_scans.job_id=jobs.id WHERE owner=? AND url=? AND COALESCE(job_active_scans.providers,'[]')=? AND COALESCE(job_region.region,'WORLD')=? AND COALESCE(job_context.fingerprint, '')=? AND (? OR NOT EXISTS (SELECT 1 FROM share_candidates c WHERE c.job_id=jobs.id)) AND (status IN ('queued','running') "
             "OR (?=0 AND status='done' AND finished>? AND COALESCE(job_evidence_scope.scope, '')=? AND COALESCE(started, created) >= "
             "MAX(COALESCE((SELECT updated_at FROM runtime_settings WHERE id=1), 0), "
             "COALESCE((SELECT updated_at FROM user_profiles WHERE owner=jobs.owner), 0)))) "
             "ORDER BY created DESC LIMIT 1",
-            (owner, url, region, context[0] if context else "", int(share_candidate), int(refresh), now - 900, evidence_scope),
+            (owner, url, consent, region, context[0] if context else "", int(share_candidate), int(refresh), now - 900, evidence_scope),
         ).fetchone()
         if duplicate:
             return duplicate["id"]
@@ -184,6 +207,8 @@ def enqueue(path, owner, url, *, max_active_jobs=DEFAULTS["max_active_jobs"],
             (job_id, owner, url, now),
         )
         db.execute("INSERT INTO job_region VALUES (?,?)", (job_id,region))
+        if active_scans:
+            db.execute("INSERT INTO job_active_scans VALUES (?,?)",(job_id,consent))
         if refresh:
             db.execute("INSERT INTO research_refresh VALUES (?)", (job_id,))
         if context:
@@ -213,12 +238,14 @@ def claim(path):
         db.execute("DELETE FROM community_eligibility WHERE NOT EXISTS (SELECT 1 FROM jobs WHERE jobs.id=community_eligibility.job_id)")
         db.execute("DELETE FROM share_candidates WHERE NOT EXISTS (SELECT 1 FROM jobs WHERE jobs.id=share_candidates.job_id)")
         db.execute("DELETE FROM job_region WHERE NOT EXISTS (SELECT 1 FROM jobs WHERE jobs.id=job_region.job_id)")
+        db.execute("DELETE FROM job_active_scans WHERE NOT EXISTS (SELECT 1 FROM jobs WHERE jobs.id=job_active_scans.job_id)")
+        db.execute("DELETE FROM active_scan_usage WHERE day < date('now','-7 days')")
         db.execute("DELETE FROM research_refresh WHERE NOT EXISTS (SELECT 1 FROM jobs WHERE jobs.id=research_refresh.job_id)")
         db.execute("DELETE FROM sessions WHERE expires < ?", (now,))
         db.execute("DELETE FROM evidence_cache WHERE expires < ?", (now,))
         db.execute("DELETE FROM research_cache WHERE expires <= ?", (now,))
         job = db.execute(
-            "SELECT id, url, owner, COALESCE((SELECT region FROM job_region WHERE job_id=jobs.id),'WORLD') AS region, EXISTS(SELECT 1 FROM research_refresh r WHERE r.job_id=jobs.id) AS refresh_research, EXISTS(SELECT 1 FROM community_eligibility c WHERE c.job_id=jobs.id) "
+            "SELECT id, url, owner, COALESCE((SELECT providers FROM job_active_scans WHERE job_id=jobs.id),'[]') AS active_scans, COALESCE((SELECT region FROM job_region WHERE job_id=jobs.id),'WORLD') AS region, EXISTS(SELECT 1 FROM research_refresh r WHERE r.job_id=jobs.id) AS refresh_research, EXISTS(SELECT 1 FROM community_eligibility c WHERE c.job_id=jobs.id) "
             "AS community_candidate, EXISTS(SELECT 1 FROM share_candidates c WHERE c.job_id=jobs.id) AS share_candidate FROM jobs WHERE status='queued' ORDER BY created LIMIT 1"
         ).fetchone()
         if job:

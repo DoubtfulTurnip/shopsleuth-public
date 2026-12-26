@@ -1,12 +1,13 @@
 """Run investigations separately from the web process."""
 import logging
+import json
 import sqlite3
 import time
 from urllib.parse import urlsplit
 
 from .config import Config
 from .policy import release
-from .db import claim, finish, initialise, reserve_render, worker_checkin, record_fetch
+from .db import claim, finish, initialise, reserve_render, reserve_active_scan, worker_checkin, record_fetch
 from .investigate import investigate
 from .settings import worker_settings, evidence_scope, SHARED_ONLY, KEYS
 from .redaction import redact_credentials
@@ -63,6 +64,15 @@ def run():
                 from .threat_feeds import lookup
                 options["feed_lookup"] = lambda name, target: lookup(
                     path, Config.SHOPSLEUTH_SETTINGS_KEY, name, settings[KEYS[name]], target)
+            consent=json.loads(job["active_scans"])
+            if consent:
+                from .active_scans import run_scan
+                def scan_lookup(name,target):
+                    limit=settings.get("active_scan_limits",{}).get(name)
+                    if not limit or not settings.get(KEYS[name]) or not reserve_active_scan(path,name,limit):
+                        raise ValueError("Scan allowance unavailable")
+                    return run_scan(name,settings[KEYS[name]],target)
+                options.update(active_scans=consent,scan_lookup=scan_lookup)
             if settings.get("fetch_tools"):
                 options["reserve"] = lambda limit: reserve_render(path, limit)
             report = redact_credentials(investigate(url, Config.BLOCKED_SUFFIXES, **options), settings)

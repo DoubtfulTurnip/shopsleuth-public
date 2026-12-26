@@ -3,8 +3,8 @@ from . import domain_context, searx, settings
 from .db import connection
 from .sources import provider_json
 
-PROVIDERS = ("searxng", "brave", "web_risk", "urlscan", "phishtank", "urlhaus", "dns_context", "rdap_context", "openrouter", "openai", "groq", "ollama")
-QUOTA = ("brave", "web_risk", "urlscan", "phishtank", "urlhaus")
+PROVIDERS = ("searxng", "brave", "web_risk", "urlscan", "phishtank", "urlhaus", "checkphish", "urlscan_private", "dns_context", "rdap_context", "openrouter", "openai", "groq", "ollama")
+QUOTA = ("brave", "web_risk", "urlscan", "phishtank", "urlhaus", "checkphish", "urlscan_private")
 FIXTURE_DOMAIN = "example.com"
 FIXTURE_URL = "https://example.com/"
 FIXTURE_QUERY = "IANA example domains"
@@ -75,6 +75,17 @@ def probe(path, storage_key, name):
         from .urlscan import sightings
         sightings(FIXTURE_DOMAIN,key)
         return "urlscan.io is connected. A public history lookup worked. No website was scanned."
+    if name == "urlscan_private":
+        from .active_scans import private_quota
+        private_quota(key)
+        return "urlscan.io is connected and your account provides private scans. No website was scanned."
+    if name == "checkphish":
+        from .active_scans import run_scan
+        from .db import reserve_active_scan
+        if not reserve_active_scan(path,name,settings.scan_limit(name,config)[0]):
+            raise ProbeConfiguration("Scan allowance reached or another scan started recently. Try again later.")
+        result=run_scan(name,key,FIXTURE_URL)
+        return "CheckPhish accepted an example scan. " + ("A result was returned." if result["signals"] else "Result still pending or inconclusive.")
     if name in settings.SHARED_ONLY:
         from .threat_feeds import probe_connection
         return probe_connection(name,key)

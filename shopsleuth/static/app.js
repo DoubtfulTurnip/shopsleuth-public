@@ -168,7 +168,7 @@ function showReport(result, context) {
   const meta = append(summary, "div", "", "report-meta");
   append(meta, "p", "Check results", "section-label");
   append(meta, "span", "Confidence in these findings: " + result.confidence, "confidence");
-  const headline = append(summary, "h2", result.shopping ? (result.recommendation === "Avoid" ? "Avoid this link" : Number.isFinite(result.shopping.website.score) && result.shopping.website.score < 50 ? "Be cautious about this shop" : "Check before you buy") : result.recommendation);
+  const headline = append(summary, "h2", result.shopping ? (result.recommendation === "Avoid" ? "Avoid this link" : result.recommendation === "Caution" ? "Be cautious about this link" : Number.isFinite(result.shopping.website.score) && result.shopping.website.score < 50 ? "Be cautious about this shop" : "Check before you buy") : result.recommendation);
   headline.id = "headline";
   headline.tabIndex = -1;
   append(summary, "p", result.summary);
@@ -251,6 +251,10 @@ form?.addEventListener("submit", async event => {
   const country = form.elements.region;
   const notes = form.querySelector("#notes");
   const payload = {url};
+  const scanControls = [...form.querySelectorAll('input[name="active_scans"]')];
+  const scans = scanControls.filter(c => c.checked).map(c => c.value);
+  if (scans.length) payload.active_scans = scans;
+  for (const control of scanControls) control.disabled = true;
   if (refreshNext) { payload.refresh = true; refreshNext = false; }
   if (country?.value && country.value !== "WORLD") payload.region = country.value;
   const selectedSource = form.elements.source.value;
@@ -292,6 +296,7 @@ form?.addEventListener("submit", async event => {
     button.disabled = false;
     input.readOnly = false;
     for (const control of [source, notes, country].filter(Boolean)) control.disabled = false;
+    for (const control of scanControls) { control.disabled = false; control.checked = false; }
     form.removeAttribute("aria-busy");
   }
 });
