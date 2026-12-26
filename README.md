@@ -8,8 +8,8 @@
 <p align="center">An NZ-first, self-hosted shopping research assistant for checking shop reputation, product reviews, prices and warning signs before buying.</p>
 
 <p align="center">
-  <a href="https://github.com/DoubtfulTurnip/shopsleuth-public/actions/workflows/ci.yml"><img src="https://github.com/DoubtfulTurnip/shopsleuth-public/actions/workflows/ci.yml/badge.svg" alt="CI workflow status"></a>
-  · <a href="https://github.com/DoubtfulTurnip/shopsleuth-public/releases/latest">Releases</a>
+  <a href="https://github.com/DoubtfulTurnip/shopsleuth/actions/workflows/ci.yml"><img src="https://github.com/DoubtfulTurnip/shopsleuth/actions/workflows/ci.yml/badge.svg" alt="CI workflow status"></a>
+  · <a href="https://github.com/DoubtfulTurnip/shopsleuth/releases/latest">Releases</a>
   · <a href="https://github.com/users/DoubtfulTurnip/packages/container/package/shopsleuth-public">Container image</a>
   · <a href="LICENSE">MIT Licence</a>
 </p>
@@ -67,8 +67,8 @@ Create a confidential OIDC client and register the exact callback URL for your a
 Clone the repository and copy the environment template:
 
 ```sh
-git clone https://github.com/DoubtfulTurnip/shopsleuth-public.git
-cd shopsleuth-public
+git clone https://github.com/DoubtfulTurnip/shopsleuth.git
+cd shopsleuth
 cp .env.example .env
 chmod 600 .env
 ```
@@ -98,7 +98,7 @@ Never commit `.env`, share generated secrets or reuse the same value for both se
 
 ### 3. Pull and start
 
-Check the [release](https://github.com/DoubtfulTurnip/shopsleuth-public/releases/latest) and follow the [image delivery guide](docs/image-delivery.md) to verify the image's source, revision and digest. Public images can be pulled anonymously; authenticate only if your chosen registry requires it.
+Check the [release](https://github.com/DoubtfulTurnip/shopsleuth/releases/latest) and follow the [image delivery guide](docs/image-delivery.md) to verify the image's source, revision and digest. Public images can be pulled anonymously; authenticate only if your chosen registry requires it.
 
 ```sh
 docker compose pull
