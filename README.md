@@ -5,7 +5,7 @@
 <h1 align="center">ShopSleuth</h1>
 
 <p align="center"><strong>Check before you buy.</strong></p>
-<p align="center">An NZ-first, self-hosted link checker that brings retailer evidence, independent references and uncertainty together in one report.</p>
+<p align="center">An NZ-first, self-hosted shopping research assistant for checking shop reputation, product reviews, prices and warning signs before buying.</p>
 
 <p align="center">
   <a href="https://github.com/DoubtfulTurnip/shopsleuth-public/actions/workflows/ci.yml"><img src="https://github.com/DoubtfulTurnip/shopsleuth-public/actions/workflows/ci.yml/badge.svg" alt="CI workflow status"></a>
@@ -29,21 +29,26 @@ ShopSleuth helps you investigate a public retailer or product link before making
 
 ### How it works
 
-1. **Paste a link.** Enter a public retailer or product URL, optionally adding where you found it and private notes. Sensitivity is classified automatically for statistics.
+1. **Paste a link.** Enter a public retailer or product URL and choose your shopping country or worldwide, optionally adding where you found it and private notes. Sensitivity is classified automatically for statistics.
 2. **Gather evidence.** The background worker can retrieve the retailer's public page and query enabled independent sources.
-3. **Review the report.** Inspect the assessment, cited evidence and limitations, including information that could not be checked.
+3. **Research the product.** When a public page identifies a barcode or model number, search by those identifiers and the shop domain, then check a bounded set of relevant public pages.
+4. **Review the report.** See separate shop and product reputation cards, a price comparison, possible shared-model products and a short practical next step. Expand detailed sources and limitations only when needed.
 
 ### What you get
 
 | Capability | Description |
 | --- | --- |
-| Evidence reports | Retailer-supplied product facts, price and availability where published, independent search references and explicit limitations. |
+| Evidence reports | Separate shop and product review ratings when independent evidence supports them; clear link-safety findings and explicit limitations. |
+| Product comparison | Exact GTIN or matching brand/model/variant evidence, same-currency new in-stock offers and listed-price differences; separate local, overseas and unknown seller-country options. Possible manufacturer or relabelled-item leads remain separate. |
+| Research reuse | Private, bounded 60-day cache of directly verified public reference links for clearly ordinary products. Every new investigation rechecks current prices and threat signals; use Check again for fresh searches. |
 | Private context | Optional source selection and notes, automatic sensitivity classification for statistics, with tap-friendly controls and an uncluttered mobile-first interface. |
 | Personal profiles | Per-account provider credentials and opt-out controls for community statistics. |
 | Flexible deployment | OIDC sign-in, responsive dark/light themes, a durable job queue and separate web/worker services. |
 | Administration | Configurable provider tiers, connection diagnostics, identity controls, app limits, health, feedback and optional notifications. |
 
-Reports work without AI. Search results are references, not verified claims. Published prices and stock are not confirmed at checkout.
+Reports work without AI. The optional AI provider interprets cited findings and inconsistencies in bounded plain language, never assigns a safety or reputation verdict or chooses arbitrary URLs to fetch. Search results are leads only, not verified claims. A reputation score summarizes published ratings from at least two distinct sources with apparent duplicate aggregates excluded; it is not a probability of safety. Conflicting ratings lower confidence. An exact threat match overrides buying advice. HTTPS, DNS, domain age, history sightings and absence of a threat match alone grant no positive reputation score. Published prices and stock are not confirmed at checkout. Price savings exclude shipping and taxes; compare condition, quantity, seller and returns.
+
+The reference cache excludes personal keys, private notes, private/signed URLs, query-bearing links, uncertain/sensitive categories, raw search snippets, AI outputs and credentialed search data. Turning off community participation also bypasses shared research. It retains no owner identity or submitted raw URL as the cache key. Country selection is explicit (worldwide by default) and applied to search/cache scope, not GPS. Seller country and delivery are separate self-reported listing facts; currency or domain suffix alone does not establish location. A fresh check bypasses any saved references and recent completed report reuse.
 
 ## Quick start
 

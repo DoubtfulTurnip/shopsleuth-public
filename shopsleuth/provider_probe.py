@@ -3,8 +3,8 @@ from . import domain_context, searx, settings
 from .db import connection
 from .sources import provider_json
 
-PROVIDERS = ("searxng", "brave", "web_risk", "dns_context", "rdap_context", "openrouter", "openai", "groq", "ollama")
-QUOTA = ("brave", "web_risk")
+PROVIDERS = ("searxng", "brave", "web_risk", "urlscan", "dns_context", "rdap_context", "openrouter", "openai", "groq", "ollama")
+QUOTA = ("brave", "web_risk", "urlscan")
 FIXTURE_DOMAIN = "example.com"
 FIXTURE_URL = "https://example.com/"
 FIXTURE_QUERY = "IANA example domains"
@@ -71,6 +71,10 @@ def probe(path, storage_key, name):
         if data and not isinstance(data.get("threat"), dict):
             raise ValueError("Unexpected response")
         return "Web Risk is connected. A test safety lookup worked. This may count toward your provider allowance."
+    if name == "urlscan":
+        from .urlscan import sightings
+        sightings(FIXTURE_DOMAIN,key)
+        return "urlscan.io is connected. A public history lookup worked. No website was scanned."
     if name == "openrouter":
         data = provider_json("https://openrouter.ai/api/v1/key", headers={"Authorization": "Bearer " + key}, deadline=5)
         if not isinstance(data.get("data"), dict):

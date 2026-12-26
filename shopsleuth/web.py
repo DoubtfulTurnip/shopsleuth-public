@@ -16,6 +16,7 @@ from .confirmation import required as confirmation_required
 from .policy import LOGIN_DEFAULT, LOGIN_FIELD, release, semantic_version
 from .db import QueueFull, connection, deployment_health, enqueue, get_job, initialise
 from .fetch import UnsafeURL, normalise
+from .regions import REGIONS, DEFAULT_REGION
 from .settings import InvalidSettings, RevisionConflict, SettingsUnavailable, app_policy, read_settings, save_settings, worker_settings, evidence_scope
 
 
@@ -161,7 +162,7 @@ def create_app(settings=None):
                 pass
         return render_template("index.html", signed_in=signed_in, login_button_text=login_button_text,
                                is_admin=has_admin_access(), csrf=session.get("csrf", ""),
-                               sources=community.SOURCES, stats=stats)
+                               sources=community.SOURCES, stats=stats, regions=REGIONS, default_region=DEFAULT_REGION)
 
     @app.get("/profile")
     def profile_page():
@@ -467,13 +468,19 @@ def create_app(settings=None):
             url = normalise(raw.strip(), app.config["BLOCKED_SUFFIXES"])
             limits = app_policy(database, app.config["SHOPSLEUTH_SETTINGS_KEY"])
             context = community.prepare(app.config["SECRET_KEY"], session["owner"], url, body)
+            region=body.get("region",DEFAULT_REGION)
+            if not isinstance(region,str) or region not in REGIONS:
+                raise ValueError("Choose a listed shopping country.")
+            refresh=body.get("refresh",False)
+            if type(refresh) is not bool:
+                raise ValueError("Choose whether to run a fresh check.")
             key = app.config["SHOPSLEUTH_SETTINGS_KEY"]
             revision, snapshot = worker_settings(database, key, owner=session["owner"])
             scope = evidence_scope(key, revision, snapshot, app.config["BLOCKED_SUFFIXES"], session["owner"])
             job_id = enqueue(database, session["owner"], url, max_active_jobs=limits["max_active_jobs"],
                              jobs_per_hour=limits["jobs_per_hour"], context=context,
                              community_candidate=community.candidate_allowed(url, body), evidence_scope=scope,
-                             share_candidate=community.candidate_allowed(url, body) and not context)
+                             share_candidate=community.candidate_allowed(url, body) and not context, refresh=refresh,region=region)
         except UnsafeURL as error:
             return jsonify(error=str(error)), 400
         except QueueFull:

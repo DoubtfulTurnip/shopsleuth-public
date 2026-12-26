@@ -6,6 +6,7 @@ import time
 from datetime import datetime, timezone
 
 from .policy import DEFAULTS
+from .regions import REGIONS, DEFAULT_REGION
 from contextlib import contextmanager
 
 SCHEMA = """
@@ -21,6 +22,11 @@ CREATE INDEX IF NOT EXISTS jobs_owner ON jobs(owner, created);
 CREATE INDEX IF NOT EXISTS jobs_queue ON jobs(status, created);
 CREATE TABLE IF NOT EXISTS evidence_cache (
     url TEXT PRIMARY KEY, result TEXT NOT NULL, expires INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS job_region (job_id TEXT PRIMARY KEY, region TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS research_refresh (job_id TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS research_cache (
+    cache_key TEXT PRIMARY KEY, result TEXT NOT NULL, expires INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS runtime_settings (
     id INTEGER PRIMARY KEY CHECK (id = 1), revision INTEGER NOT NULL, payload BLOB NOT NULL,
@@ -138,17 +144,19 @@ def deployment_health(path):
 
 
 def enqueue(path, owner, url, *, max_active_jobs=DEFAULTS["max_active_jobs"],
-            jobs_per_hour=DEFAULTS["jobs_per_hour"], context=None, community_candidate=False, evidence_scope="", share_candidate=False):
+            jobs_per_hour=DEFAULTS["jobs_per_hour"], context=None, community_candidate=False, evidence_scope="", share_candidate=False, refresh=False, region=DEFAULT_REGION):
+    if region not in REGIONS:
+        raise ValueError("Choose a listed shopping country.")
     now = int(time.time())
     with connection(path) as db:
         db.execute("BEGIN IMMEDIATE")
         duplicate = db.execute(
-            "SELECT jobs.id FROM jobs LEFT JOIN job_context ON job_context.job_id=jobs.id LEFT JOIN job_evidence_scope ON job_evidence_scope.job_id=jobs.id WHERE owner=? AND url=? AND COALESCE(job_context.fingerprint, '')=? AND (? OR NOT EXISTS (SELECT 1 FROM share_candidates c WHERE c.job_id=jobs.id)) AND (status IN ('queued','running') "
-            "OR (status='done' AND finished>? AND COALESCE(job_evidence_scope.scope, '')=? AND COALESCE(started, created) >= "
+            "SELECT jobs.id FROM jobs LEFT JOIN job_context ON job_context.job_id=jobs.id LEFT JOIN job_evidence_scope ON job_evidence_scope.job_id=jobs.id LEFT JOIN job_region ON job_region.job_id=jobs.id WHERE owner=? AND url=? AND COALESCE(job_region.region,'WORLD')=? AND COALESCE(job_context.fingerprint, '')=? AND (? OR NOT EXISTS (SELECT 1 FROM share_candidates c WHERE c.job_id=jobs.id)) AND (status IN ('queued','running') "
+            "OR (?=0 AND status='done' AND finished>? AND COALESCE(job_evidence_scope.scope, '')=? AND COALESCE(started, created) >= "
             "MAX(COALESCE((SELECT updated_at FROM runtime_settings WHERE id=1), 0), "
             "COALESCE((SELECT updated_at FROM user_profiles WHERE owner=jobs.owner), 0)))) "
             "ORDER BY created DESC LIMIT 1",
-            (owner, url, context[0] if context else "", int(share_candidate), now - 900, evidence_scope),
+            (owner, url, region, context[0] if context else "", int(share_candidate), int(refresh), now - 900, evidence_scope),
         ).fetchone()
         if duplicate:
             return duplicate["id"]
@@ -165,6 +173,9 @@ def enqueue(path, owner, url, *, max_active_jobs=DEFAULTS["max_active_jobs"],
             "INSERT INTO jobs (id, owner, url, status, created) VALUES (?, ?, ?, 'queued', ?)",
             (job_id, owner, url, now),
         )
+        db.execute("INSERT INTO job_region VALUES (?,?)", (job_id,region))
+        if refresh:
+            db.execute("INSERT INTO research_refresh VALUES (?)", (job_id,))
         if context:
             fingerprint, payload, _legacy_eligible = context
             # Existing column retained for rollback compatibility only.
@@ -191,10 +202,13 @@ def claim(path):
         db.execute("DELETE FROM job_context WHERE NOT EXISTS (SELECT 1 FROM jobs WHERE jobs.id=job_context.job_id)")
         db.execute("DELETE FROM community_eligibility WHERE NOT EXISTS (SELECT 1 FROM jobs WHERE jobs.id=community_eligibility.job_id)")
         db.execute("DELETE FROM share_candidates WHERE NOT EXISTS (SELECT 1 FROM jobs WHERE jobs.id=share_candidates.job_id)")
+        db.execute("DELETE FROM job_region WHERE NOT EXISTS (SELECT 1 FROM jobs WHERE jobs.id=job_region.job_id)")
+        db.execute("DELETE FROM research_refresh WHERE NOT EXISTS (SELECT 1 FROM jobs WHERE jobs.id=research_refresh.job_id)")
         db.execute("DELETE FROM sessions WHERE expires < ?", (now,))
         db.execute("DELETE FROM evidence_cache WHERE expires < ?", (now,))
+        db.execute("DELETE FROM research_cache WHERE expires <= ?", (now,))
         job = db.execute(
-            "SELECT id, url, owner, EXISTS(SELECT 1 FROM community_eligibility c WHERE c.job_id=jobs.id) "
+            "SELECT id, url, owner, COALESCE((SELECT region FROM job_region WHERE job_id=jobs.id),'WORLD') AS region, EXISTS(SELECT 1 FROM research_refresh r WHERE r.job_id=jobs.id) AS refresh_research, EXISTS(SELECT 1 FROM community_eligibility c WHERE c.job_id=jobs.id) "
             "AS community_candidate, EXISTS(SELECT 1 FROM share_candidates c WHERE c.job_id=jobs.id) AS share_candidate FROM jobs WHERE status='queued' ORDER BY created LIMIT 1"
         ).fetchone()
         if job:

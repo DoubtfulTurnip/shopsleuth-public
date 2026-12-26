@@ -1,6 +1,6 @@
 (() => {
   const csrf = document.querySelector('meta[name="csrf-token"]').content;
-  const quota = new Set(["brave", "web_risk"]);
+  const quota = new Set(["brave", "web_risk", "urlscan"]);
   for (const button of document.querySelectorAll("[data-provider-probe]")) {
     button.addEventListener("click", async () => {
       if (button.disabled) return;

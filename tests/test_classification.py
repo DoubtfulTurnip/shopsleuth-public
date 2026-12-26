@@ -113,7 +113,7 @@ class ClassificationTests(unittest.TestCase):
         self.assertEqual(synthesis.call_args.args[0], report["evidence"])
         self.assertEqual(synthesis.call_args.kwargs, {"settings": {}})
 
-    def test_worker_classifies_only_fresh_direct_candidate_and_no_cache_or_failed_result(self):
+    def test_worker_classifies_fresh_direct_product_for_each_owner(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = str(Path(tmp) / "db")
             db.initialise(path)
@@ -134,10 +134,10 @@ class ClassificationTests(unittest.TestCase):
                 with patch.object(worker, "claim", side_effect=[db.claim(path), StopIteration]):
                     with self.assertRaises(StopIteration):
                         worker.run()
-                self.assertEqual(fetch.call_count, 1, "The cached report is reused but cannot grant eligibility")
+                self.assertEqual(fetch.call_count, 2, "Full reports are not reused across owners; only public research references are cached")
             with db.connection(path) as connection:
                 self.assertEqual(connection.execute("SELECT eligible FROM community_eligibility WHERE job_id=?",
                                                     (first,)).fetchone()[0], 1)
-                self.assertIsNone(connection.execute("SELECT eligible FROM community_eligibility WHERE job_id=?",
-                                                     (second,)).fetchone())
+                self.assertEqual(connection.execute("SELECT eligible FROM community_eligibility WHERE job_id=?",
+                                                    (second,)).fetchone()[0], 1)
             self.assertNotIn("community", json.dumps(db.get_job(path, "first", first)))

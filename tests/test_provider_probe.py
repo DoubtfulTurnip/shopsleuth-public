@@ -49,6 +49,22 @@ class ProviderProbeTests(unittest.TestCase):
         self.assertEqual(request.call_args.kwargs["params"]["q"], provider_probe.FIXTURE_QUERY)
         self.assertEqual(request.call_args.kwargs["headers"], {"X-Subscription-Token":KEY})
 
+    @patch("shopsleuth.urlscan.provider_json")
+    def test_urlscan_uses_saved_key_only_for_fixed_passive_probe(self, request):
+        self.assertFalse(settings.read_settings(self.path,self.key)["providers"]["urlscan"]["active"])
+        self.save("urlscan",{"secret":KEY,"enabled":True})
+        snapshot=settings.worker_settings(self.path,self.key)[1]
+        self.assertEqual(snapshot["URLSCAN_API_KEY"],KEY)
+        public=settings.read_settings(self.path,self.key)["providers"]["urlscan"]
+        self.assertTrue(public["active"])
+        self.assertNotIn(KEY,str(public))
+        request.return_value={"results":[]}
+        self.assertIn("No website was scanned",provider_probe.probe(self.path,self.key,"urlscan"))
+        self.assertIn("page.domain.keyword:example.com",request.call_args.kwargs["params"]["q"])
+        self.assertEqual(request.call_args.kwargs["headers"],{"API-Key":KEY})
+        with patch.dict(os.environ,{"URLSCAN_API_KEY":""}):
+            self.assertFalse(settings.read_settings(self.path,self.key)["providers"]["urlscan"]["active"])
+
     @patch("shopsleuth.provider_probe.provider_json")
     def test_missing_or_env_blank_key_never_requests(self, request):
         with self.assertRaises(provider_probe.ProbeConfiguration):

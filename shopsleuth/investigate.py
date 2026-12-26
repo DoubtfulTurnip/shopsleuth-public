@@ -9,13 +9,13 @@ from urllib.parse import urlsplit, urlunsplit
 
 from bs4 import BeautifulSoup
 
-from . import domain_context, renderers, searx
+from . import domain_context, renderers, searx, research, urlscan
 from .classification import ordinary_product
 from .redaction import redact_credentials
 from .fetch import FetchFailure, UnsafeURL, fetch
 from .sources import provider_setting, search_links, synthesis, threat
 
-SCOPE = "Independent business registration and verified alternative listings are not yet connected."
+SCOPE = "Independent business registration is not checked; retailer and review claims may be incomplete."
 
 
 def public_link(url):
@@ -134,7 +134,7 @@ def _products(soup):
     return []
 
 
-def site(url, blocked, *, settings=None, reserve=None, record_fetch=None, classify=None):
+def site(url, blocked, *, settings=None, reserve=None, record_fetch=None, classify=None, product_capture=None):
     read_seconds = (settings or {}).get("retailer_read_seconds")
     record = record_fetch or (lambda *args: None)
     try:
@@ -177,12 +177,17 @@ def site(url, blocked, *, settings=None, reserve=None, record_fetch=None, classi
                 break
     title = soup.title.get_text(" ", strip=True)[:150] if soup.title else ""
     facts = []
+    signals = []
     if title:
         facts.append("Page title: " + title)
     if urlsplit(final).hostname != urlsplit(url).hostname:
         facts.append("The request was redirected from the submitted hostname.")
+        signals.append("redirected_host")
     if urlsplit(final).scheme == "https":
         facts.append("The page loaded over HTTPS. This only describes the connection.")
+    else:
+        facts.append("The page used unencrypted HTTP. Do not enter payment or account details on it.")
+        signals.append("unencrypted_page")
     if products:
         facts.append("Retailer-supplied product information: " + " / ".join(products))
         facts.append("Listed prices and availability were not verified at checkout.")
@@ -190,6 +195,12 @@ def site(url, blocked, *, settings=None, reserve=None, record_fetch=None, classi
         facts.append("No product listing was identified on the returned page.")
     record("overall", "success" if products else "no_product")
     source = "Retailer website" + (" via " + rendered_by if rendered_by else "")
+    if product_capture is not None and research.safe_public_url(url) and url == final:
+        try:
+            product_capture(research.product(soup) if products else None,
+                            bool(products and not rendered_by and ordinary_product(soup,url,final)))
+        except Exception:
+            pass
     if classify is not None and products and not rendered_by:
         # Isolated, non-reporting classification of fresh direct evidence.
         # Failure never prevents a user's investigation and never contributes.
@@ -197,17 +208,22 @@ def site(url, blocked, *, settings=None, reserve=None, record_fetch=None, classi
             classify(ordinary_product(soup, url, final))
         except Exception:
             pass
-    return [{"source": source, "url": public_link(final), "facts": facts + notes}]
+    return [{"source": source, "url": public_link(final), "facts": facts + notes, "signals":signals}]
 
 
-def search(url, blocked, *, settings=None):
+def search(url, blocked, *, settings=None, region="NZ"):
     if searx.enabled(settings):
-        return searx.references(url, blocked, settings=settings)
+        return searx.references(url, blocked, settings=settings) if region=="NZ" else searx.references(url,blocked,settings=settings,region=region)
     key = provider_setting("BRAVE_SEARCH_API_KEY", settings)
     if not key:
         return []
     domain = urlsplit(url).hostname
-    found = search_links(f'"{domain}" reviews retailer', blocked, settings=settings)
+    if region=="NZ":
+        found=search_links(f'"{domain}" reviews retailer',blocked,settings=settings)
+    else:
+        from .regions import REGIONS
+        query=f'"{domain}" reviews retailer' + (" "+REGIONS[region] if region!="WORLD" else "")
+        found=search_links(query,blocked,settings=settings,country="ALL")
     results = []
     seen = {domain}
     for url, title in found:
@@ -224,26 +240,33 @@ def search(url, blocked, *, settings=None):
     return results
 
 
-def investigate(url, blocked, *, settings=None, reserve=None, record_fetch=None, classify=None):
+def investigate(url, blocked, *, settings=None, reserve=None, record_fetch=None, classify=None, research_cache=None, region="NZ"):
     evidence = []
     gaps = [SCOPE]
     search_configured = searx.enabled(settings) or bool(provider_setting("BRAVE_SEARCH_API_KEY", settings))
     if not search_configured:
         gaps.append("Independent search is not configured.")
-    if not provider_setting("WEB_RISK_API_KEY", settings) or urlsplit(url).query:
+    if not provider_setting("WEB_RISK_API_KEY", settings) or not research.safe_public_url(url):
         gaps.append("Threat intelligence was not checked for this URL.")
     try:
-        evidence.extend(threat(url, settings=settings))
+        if research.safe_public_url(url):
+            evidence.extend(threat(url, settings=settings))
     except Exception:
         gaps.append("The threat intelligence provider is unavailable.")
     matched = any("verified_threat" in item.get("signals", []) for item in evidence)
     checks = []
+    identified = None
+    ordinary = False
+    def capture(value, eligible):
+        nonlocal identified, ordinary
+        identified, ordinary = value, eligible
     with ThreadPoolExecutor(max_workers=4) as pool:
-        checks.append(("Independent search", pool.submit(search, url, blocked, settings=settings)))
         if matched:
             gaps.append("The retailer site was not opened because of a threat match.")
         else:
-            checks.append(("Retailer website", pool.submit(site, url, blocked, settings=settings, reserve=reserve, record_fetch=record_fetch, classify=classify)))
+            checks.append(("Retailer website", pool.submit(site, url, blocked, settings=settings, reserve=reserve, record_fetch=record_fetch, classify=classify, product_capture=capture)))
+        if provider_setting("URLSCAN_API_KEY",settings):
+            checks.append((urlscan.LABEL,pool.submit(urlscan.lookup,url,blocked,settings)))
         for name, label in domain_context.NAMES.items():
             if (settings or {}).get(name) is True:
                 checks.append((label, pool.submit(domain_context.lookup, name, url, blocked)))
@@ -263,26 +286,51 @@ def investigate(url, blocked, *, settings=None, reserve=None, record_fetch=None,
                 gaps.append(label + " could not be checked because the URL or redirect did not pass the public-network safety check.")
             except Exception:
                 gaps.append(label + " could not be checked.")
+    reviews, offers, possible, listings = [], [], [], []
+    if not matched and any(row.get("source","").startswith("Retailer website") for row in evidence) and research.safe_public_url(url):
+        try:
+            refs, reviews, offers, possible, listings = research.collect(url, identified, blocked, settings,
+                cache=research_cache if ordinary else None,region=region)
+            evidence.extend(refs)
+            if search_configured and not refs:
+                gaps.append("No relevant independent product or shop references were found.")
+        except Exception:
+            gaps.append("Independent product research could not be completed.")
+    elif not matched:
+        try:
+            refs = search(url, blocked, settings=settings) if region=="NZ" else search(url,blocked,settings=settings,region=region)
+            # Keep references first for existing report consumers. Suppress
+            # encyclopedia noise and own-site generic FAQ in fallback search.
+            refs = [r for r in refs if not any(research.hostname(r["url"])==g or research.hostname(r["url"]).endswith("."+g) for g in research.GENERIC)
+                    and "retailer listing reference" not in r.get("source","")]
+            evidence[0:0] = refs
+            if search_configured and not refs:
+                gaps.append("Independent search returned no usable references.")
+        except Exception:
+            gaps.append("Independent search could not be checked.")
     # Provider responses can echo their credentials. Strip them before
     # forwarding any evidence to a separately configured AI provider.
     evidence = redact_credentials(evidence, settings)
     for index, item in enumerate(evidence, 1):
         item.update(id=f"E{index}", checked=datetime.now(timezone.utc).isoformat(timespec="seconds"))
     try:
-        commentary = redact_credentials(synthesis(evidence, settings=settings), settings)
+        commentary = None if matched else redact_credentials(synthesis(evidence, settings=settings), settings)
     except Exception:
         commentary = None
         gaps.append("AI-assisted explanation is unavailable.")
+    shopping = redact_credentials(research.assessment(evidence, identified, reviews, offers, possible, listings, region), settings)
     if matched:
         summary = "The submitted URL matched a threat intelligence source."
     elif evidence:
-        summary = "The checks available cannot independently establish whether this retailer is reliable."
+        summary = "We found some information, but could not establish whether this shop is reliable."
+        if shopping["website"]["score"] is not None:
+            summary = "Independent published ratings give some insight into this shop. They do not guarantee safe shopping."
     else:
         summary = "No evidence was collected. This does not establish that the retailer is safe or unsafe."
     return {
         "recommendation": "Avoid" if matched else "Insufficient information",
-        "confidence": "High" if matched else "Low",
+        "confidence": "High" if matched else shopping["website"]["confidence"],
         "summary": summary,
-        "ai_explanation": commentary,
+        "ai_explanation": commentary, "shopping": shopping,
         "evidence": evidence, "limitations": gaps, "checked_at": int(time.time()),
     }

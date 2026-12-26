@@ -1,4 +1,4 @@
-"""Local browser fixture for all nine Search and analysis connection tests."""
+"""Local browser fixture for all ten Search and analysis connection tests."""
 import json
 import os
 import sys
@@ -77,6 +77,6 @@ if __name__ == "__main__":
                     exercise(browser,f"https://127.0.0.1:{server.server_port}",width)
                 assert probe.call_count == len(PROVIDERS)*2, probe.call_count
                 assert renderer_probe.call_count == 4, renderer_probe.call_count
-                print("All nine provider-test controls and both local renderers verified at 390px and 1440px.")
+                print("All ten provider-test controls and both local renderers verified at 390px and 1440px.")
         finally:
             server.shutdown()

@@ -21,13 +21,31 @@ SID = "s" * 43
 CSRF = "ui-test-token"
 MEMBER_SID = "m" * 43
 URL = "https://shop.example.com/products/desk-lamp"
-REPORT = {"recommendation": "Insufficient information", "confidence": "Low",
-          "summary": "The retailer's stock could not be verified.", "ai_explanation": None,
+REPORT = {"recommendation": "Insufficient information", "confidence": "Moderate",
+          "summary": "Published reviews give some insight, but do not guarantee safe shopping.", "ai_explanation": None,
           "evidence": [{"source": "Independent search reference",
                        "url": "https://example.com/" + "long-content" * 18,
                        "facts": ["Search result only. Stock unverified."], "id": "E1",
                        "checked": "2026-12-21T00:00:00Z"}],
           "limitations": ["The retailer rate limited this request (HTTP 429)."]}
+
+# Synthetic report through the same signed-in submission/polling entry point.
+REPORT["shopping"]={
+    "website":{"score":80,"label":"Mostly positive","confidence":"Moderate","sources":2,
+               "detail":"Published ratings, not a safety guarantee.","safety":"No known threat reported by the source checked"},
+    "product":{"score":None,"label":"Not rated","confidence":"Low","sources":0,
+               "detail":"Not enough independent reviews.","listing":{"name":"Example desk lamp","currency":"NZD","price":"69.99","stock":"InStock"}},
+    "offers":[{"url":"https://alternative.example/desk-lamp","retailer":"alternative.example","currency":"NZD","price":"49.99","saving":"20.00","note":"Listed item price only. Verify shipping."}],
+    "possible_matches":[{"url":"https://maker.example/desk-lamp","retailer":"maker.example","reason":"Model identifier only; not verified identical."}],
+    "reviews":[{"kind":"website","url":"https://reviews.example/shop","source_host":"reviews.example","rating":4.0,"count":100},{"kind":"website","url":"https://feedback.example/shop","source_host":"feedback.example","rating":4.0,"count":75}],
+    "region":"NZ","region_name":"New Zealand",
+    "listings":[{"url":"https://alternative.example/desk-lamp","retailer":"alternative.example","region":"local","seller_country":"New Zealand",
+                 "currency":"NZD","price":"49.99","listed_saving":"20.00","stock":"InStock","delivery_listed":True,"note":"Listed item price only. Verify shipping."},
+                {"url":"https://world.example/desk-lamp","retailer":"world.example","region":"worldwide","seller_country":"United States",
+                 "currency":"USD","price":"29.99","listed_saving":None,"stock":"InStock","delivery_listed":False,"note":"Listed item price only."}],
+    "coverage":{"website_read":True,"product_identified":True,"threat_check":True,"reputation_sources":2,"product_review_sources":0},
+    "advice":"Check the actual seller and returns before paying."
+}
 
 
 def exercise(browser, base, width, height, output):
@@ -139,6 +157,9 @@ def exercise(browser, base, width, height, output):
         assert abs(action_rect["y"] - field_rect["y"]) <= 1
     assert action_rect["height"] >= 44 and field_rect["height"] >= 44
     field.fill(URL)
+    region=page.get_by_label("Shopping country")
+    expect(region).to_have_value("WORLD")
+    region.select_option("NZ")
     posted = []
     def post_job(route):
         posted.append(route.request.post_data_json)
@@ -157,17 +178,35 @@ def exercise(browser, base, width, height, output):
     expect(page.get_by_role("status")).to_contain_text("Checking sources")
     expect(page.get_by_role("status")).to_contain_text("Report ready")
     expect(page.get_by_role("link", name="View report")).to_have_attribute("href", "#headline")
-    expect(page.get_by_text("Insufficient information", exact=True)).to_be_visible()
+    expect(page.get_by_role("heading",name="Check before you buy")).to_be_visible()
+    expect(page.get_by_role("heading",name="Shop reputation")).to_be_visible()
+    expect(page.get_by_text("80/100",exact=True)).to_be_visible()
+    expect(page.get_by_text("Not rated",exact=True)).to_be_visible()
+    expect(page.get_by_role("heading",name="Price comparison")).to_be_visible()
+    expect(page.get_by_text("Matching product · NZD 49.99")).to_be_visible()
+    expect(page.get_by_text("Listed item price lower by NZD 20.00 (not including shipping)")).to_be_visible()
+    expect(page.get_by_text("Matching product · USD 29.99")).to_be_visible()
+    expect(page.get_by_role("heading",name="In New Zealand")).to_be_visible()
+    expect(page.get_by_role("heading",name="Other countries")).to_be_visible()
+    expect(page.get_by_role("heading",name="Seller country not confirmed")).to_be_visible()
+    expect(page.get_by_role("link",name="alternative.example")).to_have_attribute("href","https://alternative.example/desk-lamp")
+    expect(page.get_by_text("Possible similar or shared-model product",exact=True)).to_be_visible()
+    expect(page.get_by_role("button",name="Check again with fresh sources")).to_be_visible()
+    if output and width == 1440:
+        page.locator("#report").screenshot(path=str(output / "research-summary.png"), animations="disabled")
+    expect(page.get_by_text("The retailer rate limited this request (HTTP 429).", exact=False).first).to_be_hidden()
+    page.get_by_text("See all sources and checks",exact=True).click()
     expect(page.get_by_text("The retailer rate limited this request (HTTP 429).", exact=False).first).to_be_visible()
     expect(page.get_by_text("The shop is limiting requests. This does not tell us whether it is safe.")).to_be_visible()
     assert page.locator("#report").bounding_box()["y"] < page.locator(".community-stats").bounding_box()["y"]
     page.get_by_role("link", name="View report").click()
     expect(page.locator("#headline")).to_be_focused()
     expect(action).to_be_enabled()
-    assert posted == [{"url": URL}]
+    assert posted == [{"url": URL, "region":"NZ"}]
     assert page.evaluate("document.documentElement.scrollWidth === window.innerWidth")
     if output:
         page.screenshot(path=str(output / f"report-{width}.png"), full_page=True)
+    region.select_option("WORLD")
     page.unroute("**/api/jobs", post_job)
     page.route("**/api/jobs", lambda route: route.fulfill(status=401))
     action.click()
