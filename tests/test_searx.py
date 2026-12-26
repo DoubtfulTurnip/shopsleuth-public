@@ -101,7 +101,7 @@ class SearxIntegrationTests(TestCase):
                 patch.object(investigate, "fetch", side_effect=investigate.FetchFailure("HTTP 429")), \
                 patch.object(searx, "references", return_value=[reference]) as search:
             result = investigate.investigate(PRODUCT, (), settings=ENV)
-        search.assert_called_once_with(PRODUCT, (), settings=ENV)
+        search.assert_called_once_with(PRODUCT, (), settings=ENV, region="WORLD")
         self.assertEqual(len(result["evidence"]), 1)
         self.assertIn("HTTP 429", " ".join(result["limitations"]))
         self.assertNotIn("not configured", " ".join(result["limitations"]))

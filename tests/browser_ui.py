@@ -158,7 +158,7 @@ def exercise(browser, base, width, height, output):
     assert action_rect["height"] >= 44 and field_rect["height"] >= 44
     field.fill(URL)
     region=page.get_by_label("Shopping country")
-    expect(region).to_have_value("WORLD")
+    expect(region).to_have_value("AUTO")
     region.select_option("NZ")
     posted = []
     def post_job(route):
@@ -206,9 +206,23 @@ def exercise(browser, base, width, height, output):
     assert page.evaluate("document.documentElement.scrollWidth === window.innerWidth")
     if output:
         page.screenshot(path=str(output / f"report-{width}.png"), full_page=True)
-    region.select_option("WORLD")
+    region.select_option("AUTO")
     page.unroute("**/api/jobs", post_job)
-    page.route("**/api/jobs", lambda route: route.fulfill(status=401))
+    page.unroute("**/api/jobs/local-preview")
+    def post_auto(route):
+        assert route.request.post_data_json == {"url": URL, "region":"AUTO"}
+        route.fulfill(status=202, json={"id": "local-auto"})
+    page.route("**/api/jobs", post_auto)
+    auto_report = {**REPORT, "shopping": {**REPORT["shopping"], "region_source":"currency_domain"}}
+    page.route("**/api/jobs/local-auto", lambda route: route.fulfill(json={"status": "done", "report": auto_report}))
+    action.click()
+    expect(page.get_by_text("Shopping country estimated from the listed currency and website: New Zealand.")).to_be_visible()
+    region.select_option("WORLD")
+    page.unroute("**/api/jobs", post_auto)
+    def post_worldwide(route):
+        assert route.request.post_data_json == {"url": URL, "region":"WORLD"}
+        route.fulfill(status=401)
+    page.route("**/api/jobs", post_worldwide)
     action.click()
     expect(page.get_by_role("status")).to_contain_text("Your session expired")
     expect(field).to_have_value(URL)
@@ -249,12 +263,12 @@ def exercise(browser, base, width, height, output):
     page.route("**/api/jobs", optional_submission)
     action.click()
     expect(page.get_by_role("status")).to_contain_text("Your session expired")
-    assert selected == [{"url": URL, "source": "instagram", "notes": "Synthetic notes"}]
+    assert selected == [{"url": URL, "region": "WORLD", "source": "instagram", "notes": "Synthetic notes"}]
     unspecified_source.locator("..").click()
     notes.fill("")
     action.click()
     expect(page.get_by_role("status")).to_contain_text("Your session expired")
-    assert selected[-1] == {"url": URL}
+    assert selected[-1] == {"url": URL, "region": "WORLD"}
     assert page.evaluate("document.documentElement.scrollWidth === window.innerWidth")
     if output:
         page.screenshot(path=str(output / f"optional-{width}.png"), full_page=True)

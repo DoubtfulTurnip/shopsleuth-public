@@ -429,7 +429,7 @@ def _rating(votes,kind):
             "detail":"Published review ratings from separate sites. Publisher independence and review authenticity are not verified."}
 
 
-def assessment(evidence,p,reviews,offers=None,possible=None,listings=None,region="NZ"):
+def assessment(evidence,p,reviews,offers=None,possible=None,listings=None,region="NZ",*,region_source="selected"):
     website=_rating(reviews,"website")
     if any("verified_threat" in row.get("signals",[]) for row in evidence):
         website={"score":None,"label":"Dangerous link","confidence":"High","sources":0,
@@ -467,7 +467,8 @@ def assessment(evidence,p,reviews,offers=None,possible=None,listings=None,region
     elif offers:
         advice="Compare total prices, shipping, seller and returns before choosing an offer."
     return {"website":website,"product":product_rating,"offers":offers or [],"possible_matches":possible or [],
-            "reviews":reviews,"warnings":warnings,"listings":listings or [],"region":region,"region_name":regions.REGIONS[region],"coverage":{"reputation_sources":website["sources"],"product_review_sources":product_rating["sources"],
+            "reviews":reviews,"warnings":warnings,"listings":listings or [],"region":region,"region_name":regions.REGIONS[region],"region_source":region_source,
+            "seller_country":regions.REGIONS.get((p or {}).get("seller_country",""),""),"coverage":{"reputation_sources":website["sources"],"product_review_sources":product_rating["sources"],
                         "product_identified":bool(p),
                         "threat_check":completed_active or any(row.get("source") in safety_sources for row in evidence),
                         "website_read":any(row.get("source","").startswith("Retailer website") for row in evidence),
